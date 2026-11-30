@@ -1,11 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"text/template"
 
 	"go.yaml.in/yaml/v4"
 	"k8s.io/apimachinery/pkg/types"
@@ -24,12 +28,21 @@ import (
 	"github.com/rancher/k3k/pkg/controller/cluster/mounts"
 )
 
+//go:embed templates/*
+var templates embed.FS
+
 const (
 	// VirtualNodeMode is the agent mode where a cluster runs its own k3s agents.
 	VirtualNodeMode          = "virtual"
 	virtualNodeAgentName     = "agent"
 	deploymentDetectedReason = "DeploymentDetected"
 	reconcilingAction        = "Reconciling"
+
+	k3sConfigDir      = "/opt/rancher/k3s/"
+	k3sLogDir         = "/var/log"
+	k3sLogFile        = k3sLogDir + "/k3s.log"
+	templatesDir      = "templates"
+	templateExtension = ".tmpl"
 )
 
 const deprecationWarning = "Using Deployments for virtual mode agents is deprecated and will be replaced with StatefulSets"
@@ -119,10 +132,17 @@ func (v *VirtualAgent) ensureObject(ctx context.Context, obj ctrlruntimeclient.O
 }
 
 func (v *VirtualAgent) config(ctx context.Context, withNodeID bool) error {
+	data, err := v.renderTemplatesDir()
+	if err != nil {
+		return err
+	}
+
 	config, err := virtualAgentData(v.serviceIP, v.token, withNodeID)
 	if err != nil {
 		return err
 	}
+
+	data["config.yaml"] = config
 
 	configSecret := &corev1.Secret{
 		TypeMeta: metav1.TypeMeta{
@@ -133,9 +153,7 @@ func (v *VirtualAgent) config(ctx context.Context, withNodeID bool) error {
 			Name:      configSecretName(v.cluster.Name),
 			Namespace: v.cluster.Namespace,
 		},
-		Data: map[string][]byte{
-			"config.yaml": config,
-		},
+		Data: data,
 	}
 
 	return v.ensureObject(ctx, configSecret)
@@ -298,9 +316,6 @@ func (v *VirtualAgent) podSpec(ctx context.Context, image, name string) corev1.P
 
 	var limit corev1.ResourceList
 
-	args := v.cluster.Spec.AgentArgs
-	args = append([]string{"agent", "--config", "/opt/rancher/k3s/config.yaml"}, args...)
-
 	if v.ImageRegistry != "" {
 		image = v.ImageRegistry + "/" + image
 	}
@@ -333,6 +348,10 @@ func (v *VirtualAgent) podSpec(ctx context.Context, image, name string) corev1.P
 							{
 								Key:  "config.yaml",
 								Path: "config.yaml",
+							},
+							{
+								Key:  "entry.sh",
+								Path: "entry.sh",
 							},
 						},
 					},
@@ -383,14 +402,22 @@ func (v *VirtualAgent) podSpec(ctx context.Context, image, name string) corev1.P
 				SecurityContext: &corev1.SecurityContext{
 					Privileged: new(true),
 				},
-				Args: args,
 				Command: []string{
-					"/bin/k3s",
+					"sh", "/opt/rancher/k3s/entry.sh",
 				},
 				Resources: corev1.ResourceRequirements{
 					Limits: limit,
 				},
-				Env: v.cluster.Spec.AgentEnvs,
+				Env: []corev1.EnvVar{
+					{
+						Name: "POD_NAME",
+						ValueFrom: &corev1.EnvVarSource{
+							FieldRef: &corev1.ObjectFieldSelector{
+								FieldPath: "metadata.name",
+							},
+						},
+					},
+				},
 				VolumeMounts: []corev1.VolumeMount{
 					{
 						Name:      "config",
@@ -431,6 +458,8 @@ func (v *VirtualAgent) podSpec(ctx context.Context, image, name string) corev1.P
 			},
 		},
 	}
+
+	podSpec.Containers[0].Env = append(podSpec.Containers[0].Env, v.cluster.Spec.AgentEnvs...)
 
 	// specify resource limits if specified for the servers.
 	if v.cluster.Spec.WorkerLimit != nil {
@@ -516,4 +545,54 @@ func (v *VirtualAgent) nodePassword(ctx context.Context) error {
 	}
 
 	return ctrlruntimeclient.IgnoreAlreadyExists(v.client.Create(ctx, &nodePasswordSecret))
+}
+
+// renderTemplatesDir will read the content of the embedded templates dir, parse the
+// template then add it to a map representing the secret data, the function will ignore
+// subdirs and any files without .tmpl extension.
+func (v *VirtualAgent) renderTemplatesDir() (map[string][]byte, error) {
+	data := make(map[string][]byte)
+
+	dirEntries, err := templates.ReadDir(templatesDir)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, dirEntry := range dirEntries {
+		if dirEntry.IsDir() || filepath.Ext(dirEntry.Name()) != templateExtension {
+			continue
+		}
+
+		tmpl, err := templates.ReadFile(filepath.Join(templatesDir, dirEntry.Name()))
+		if err != nil {
+			return nil, err
+		}
+
+		tmplCmd, err := template.New(dirEntry.Name()).Parse(string(tmpl))
+		if err != nil {
+			return nil, err
+		}
+
+		var runtimeClass string
+		if v.cluster.Spec.RuntimeClassName != nil {
+			runtimeClass = *v.cluster.Spec.RuntimeClassName
+		}
+
+		var output bytes.Buffer
+
+		err = tmplCmd.Execute(&output, map[string]string{
+			"AGENT_CONFIG":  filepath.Join(k3sConfigDir, "config.yaml"),
+			"EXTRA_ARGS":    strings.Join(v.cluster.Spec.AgentArgs, " "),
+			"RUNTIME_CLASS": runtimeClass,
+			"LOG_FILE":      k3sLogFile,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		templateKey := strings.TrimSuffix(dirEntry.Name(), templateExtension)
+		data[templateKey] = output.Bytes()
+	}
+
+	return data, nil
 }

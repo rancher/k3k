@@ -1,6 +1,7 @@
 package cmds
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
@@ -217,3 +219,59 @@ func newTestScheme(t *testing.T) *runtime.Scheme {
 
 	return scheme
 }
+
+func TestDeleteClusterKeepData(t *testing.T) {
+	scheme := newTestScheme(t)
+
+	cluster := &v1beta1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "kd", Namespace: "k3k-kd", UID: "cluster-uid"}}
+
+	newPVC := func(name string, labels map[string]string) *corev1.PersistentVolumeClaim {
+		return &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: cluster.Namespace,
+				Labels:    labels,
+				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: v1beta1.SchemeGroupVersion.String(),
+					Kind:       "Cluster",
+					Name:       cluster.Name,
+					UID:        cluster.UID,
+					Controller: ptrTo(true),
+				}},
+			},
+		}
+	}
+
+	serverLabels := map[string]string{"cluster": "kd", "role": "server"}
+
+	for _, keep := range []bool{true, false} {
+		t.Run(fmt.Sprintf("keepData=%t", keep), func(t *testing.T) {
+			keepData = keep
+
+			t.Cleanup(func() { keepData = false })
+
+			c := fake.NewClientBuilder().WithScheme(scheme).
+				WithObjects(cluster.DeepCopy(), newPVC("server-0", serverLabels), newPVC("other", map[string]string{"cluster": "other"})).
+				Build()
+
+			require.NoError(t, deleteCluster(t.Context(), c, cluster.DeepCopy()))
+
+			var pvc corev1.PersistentVolumeClaim
+
+			err := c.Get(t.Context(), client.ObjectKey{Namespace: cluster.Namespace, Name: "server-0"}, &pvc)
+			if !keep {
+				require.True(t, apierrors.IsNotFound(err))
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Empty(t, pvc.OwnerReferences, "server PVC must be detached from the cluster")
+
+			// unrelated PVCs are left untouched
+			require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: cluster.Namespace, Name: "other"}, &pvc))
+			assert.Len(t, pvc.OwnerReferences, 1)
+		})
+	}
+}
+
+func ptrTo[T any](v T) *T { return &v }

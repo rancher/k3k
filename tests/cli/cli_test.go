@@ -14,8 +14,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
@@ -201,6 +203,48 @@ var _ = When("using the k3kcli", Label("cli"), func() {
 				WithTimeout(time.Second * 5).
 				WithPolling(time.Second).
 				Should(BeEmpty())
+		})
+
+		It("keeps the server PVC with cluster delete --keep-data", func() {
+			clusterName := "cluster-" + rand.String(5)
+			namespace := fwk3k.CreateNamespace(k8s)
+			clusterNamespace := namespace.Name
+
+			DeferCleanup(func() {
+				fwk3k.DeleteNamespaces(k8s, namespace.Name)
+			})
+
+			_, stderr, err := K3kcli("cluster", "create", "--namespace", clusterNamespace, clusterName)
+			Expect(err).To(Not(HaveOccurred()), string(stderr))
+
+			var pvcs corev1.PersistentVolumeClaimList
+
+			Expect(k8sClient.List(context.Background(), &pvcs,
+				client.InNamespace(clusterNamespace),
+				client.MatchingLabels{"cluster": clusterName, "role": "server"})).To(Succeed())
+			Expect(pvcs.Items).To(HaveLen(1))
+
+			pvcUID := pvcs.Items[0].UID
+
+			_, stderr, err = K3kcli("cluster", "delete", "--keep-data", "--namespace", clusterNamespace, clusterName)
+			Expect(err).To(Not(HaveOccurred()), string(stderr))
+
+			var cluster v1beta1.Cluster
+
+			Eventually(func() bool {
+				err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: clusterNamespace, Name: clusterName}, &cluster)
+				return apierrors.IsNotFound(err)
+			}).WithTimeout(time.Minute).WithPolling(time.Second).Should(BeTrue())
+
+			// the PVC must not be garbage collected along with the cluster
+			Consistently(func(g Gomega) {
+				var pvc corev1.PersistentVolumeClaim
+
+				g.Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(&pvcs.Items[0]), &pvc)).To(Succeed())
+				g.Expect(pvc.UID).To(Equal(pvcUID))
+				g.Expect(pvc.DeletionTimestamp).To(BeNil())
+				g.Expect(pvc.OwnerReferences).To(BeEmpty())
+			}).WithTimeout(30 * time.Second).WithPolling(time.Second).Should(Succeed())
 		})
 
 		It("can create a cluster with the specified kubernetes version", func() {

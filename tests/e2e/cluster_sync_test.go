@@ -505,6 +505,79 @@ var _ = When("a shared mode cluster is created", Ordered, Label(syncTestsLabel),
 				WithPolling(time.Second).
 				Should(Succeed())
 		})
+
+		It("keeps an unrelated host secret when deleting a secret that was never synced", func() {
+			ctx := GinkgoT().Context()
+
+			updateSync(func(sync *v1beta1.SyncConfig) {
+				sync.Secrets = v1beta1.SecretSyncConfig{
+					Enabled:       true,
+					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}},
+				}
+			})
+
+			// a finalizer keeps the secret terminating, and it doesn't match the selector so it is never synced
+			const holdFinalizer = "e2e.k3k.io/hold"
+
+			virtualSecret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test-secret-never-synced",
+					Namespace:  "default",
+					Labels:     map[string]string{"sync": "no"},
+					Finalizers: []string{holdFinalizer},
+				},
+			}
+
+			// the syncer deletes the host object with the translated name when handling a deletion, which must
+			// not happen for a secret it never synced, even if an unrelated host object has that name
+			hostTranslator := translate.NewHostTranslator(virtualCluster.Cluster)
+			namespacedName := hostTranslator.NamespacedName(virtualSecret)
+
+			hostSecret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: namespacedName.Name, Namespace: namespacedName.Namespace},
+				StringData: map[string]string{"key": "value"},
+			}
+
+			_, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Create(ctx, hostSecret, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			DeferCleanup(func() {
+				_ = k8s.CoreV1().Secrets(namespacedName.Namespace).Delete(context.Background(), namespacedName.Name, metav1.DeleteOptions{})
+			})
+
+			_, err = virtualCluster.Client.CoreV1().Secrets("default").Create(ctx, virtualSecret, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			DeferCleanup(func() {
+				// release the secret, in case the spec failed before doing it
+				patch := []byte(`{"metadata":{"finalizers":null}}`)
+				_, _ = virtualCluster.Client.CoreV1().Secrets("default").Patch(context.Background(), virtualSecret.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+			})
+
+			By("deleting the secret, which stays terminating because of the finalizer")
+
+			err = virtualCluster.Client.CoreV1().Secrets("default").Delete(ctx, virtualSecret.Name, metav1.DeleteOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			Eventually(func(g Gomega) {
+				secret, err := virtualCluster.Client.CoreV1().Secrets("default").Get(ctx, virtualSecret.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+				g.Expect(secret.DeletionTimestamp.IsZero()).To(BeFalse())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			By("checking that the unrelated host secret is kept")
+			Consistently(func(g Gomega) {
+				secret, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+				g.Expect(secret.DeletionTimestamp.IsZero()).To(BeTrue())
+			}).
+				WithTimeout(time.Second * 15).
+				WithPolling(time.Second).
+				Should(Succeed())
+		})
 	})
 
 	When("the cluster is deleted", func() {

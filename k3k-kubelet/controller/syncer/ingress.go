@@ -67,10 +67,18 @@ func AddIngressSyncer(ctx context.Context, virtMgr, hostMgr manager.Manager, clu
 }
 
 // filterHostIngress only accepts host Ingresses that were synced from this virtual cluster
-// and that still match the sync configuration.
+// and that still match the sync configuration, regardless of them being deleted.
 func (r *IngressReconciler) filterHostIngress(object *networkingv1.Ingress) bool {
 	if object.GetLabels()[translate.ClusterNameLabel] != r.ClusterName {
 		return false
+	}
+
+	// FilterResources lets terminating objects through so the virtual Ingress can be cleaned up, but the
+	// host watch only propagates status. A terminating host Ingress that doesn't match anymore must not
+	// enqueue a reconcile, as that would recreate the host copy.
+	if object.GetDeletionTimestamp() != nil {
+		object = object.DeepCopy()
+		object.DeletionTimestamp = nil
 	}
 
 	return r.filterResources(object)
@@ -102,7 +110,7 @@ func (r *IngressReconciler) filterResources(object ctrlruntimeclient.Object) boo
 	// check for ingressConfig
 	syncConfig := controller.AppliedSync(&cluster).Ingresses
 
-	return controller.FilterResources(ctx, object, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
+	return controller.FilterResourcesWithFinalizer(ctx, object, ingressFinalizerName, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
 }
 
 // Reconcile creates, updates or deletes the host Ingress matching a virtual one.

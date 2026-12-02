@@ -357,3 +357,76 @@ func Test_FilterResources(t *testing.T) {
 		})
 	}
 }
+
+func Test_FilterResourcesWithFinalizer(t *testing.T) {
+	const finalizer = "test.k3k.io/finalizer"
+
+	selector := map[string]string{"app": "web"}
+
+	tests := map[string]struct {
+		enabled     bool
+		terminating bool
+		finalizer   bool
+		objLabels   map[string]string
+		want        bool
+	}{
+		"matching object": {
+			enabled:   true,
+			objLabels: map[string]string{"app": "web"},
+			want:      true,
+		},
+		"not matching object": {
+			enabled:   true,
+			objLabels: map[string]string{"app": "db"},
+			want:      false,
+		},
+		"terminating synced object that doesn't match": {
+			enabled:     true,
+			terminating: true,
+			finalizer:   true,
+			objLabels:   map[string]string{"app": "db"},
+			want:        true,
+		},
+		"terminating synced object with sync disabled": {
+			enabled:     false,
+			terminating: true,
+			finalizer:   true,
+			want:        true,
+		},
+		"terminating object that was never synced and doesn't match": {
+			enabled:     true,
+			terminating: true,
+			objLabels:   map[string]string{"app": "db"},
+			want:        false,
+		},
+		"terminating object that was never synced and matches": {
+			enabled:     true,
+			terminating: true,
+			objLabels:   map[string]string{"app": "web"},
+			want:        false,
+		},
+		"terminating object that was never synced with sync disabled": {
+			enabled:     false,
+			terminating: true,
+			want:        false,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			obj := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "test", Labels: tt.objLabels}}
+
+			if tt.terminating {
+				now := metav1.Now()
+				obj.DeletionTimestamp = &now
+			}
+
+			if tt.finalizer {
+				obj.Finalizers = []string{finalizer}
+			}
+
+			got := FilterResourcesWithFinalizer(t.Context(), obj, finalizer, tt.enabled, selector, nil)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -163,6 +164,20 @@ func FilterResources(ctx context.Context, object client.Object, enabled bool, se
 	}
 
 	return parsedSelector.Matches(labels.Set(object.GetLabels()))
+}
+
+// FilterResourcesWithFinalizer is FilterResources for the objects of the virtual cluster that are synced to the host,
+// where the syncer adds the given finalizer to the object.
+//
+// A terminating object is only accepted if it has the finalizer, as it was synced before and needs to be cleaned up,
+// even if it doesn't match the selector anymore or the sync was disabled. A terminating object without the finalizer
+// was never synced, so there is nothing to clean up. The other objects are filtered with FilterResources.
+func FilterResourcesWithFinalizer(ctx context.Context, object client.Object, finalizer string, enabled bool, selector map[string]string, labelSelector *metav1.LabelSelector) bool {
+	if object.GetDeletionTimestamp() != nil {
+		return controllerutil.ContainsFinalizer(object, finalizer)
+	}
+
+	return FilterResources(ctx, object, enabled, selector, labelSelector)
 }
 
 // buildSelector returns the parsed selector matching the resources to sync, combining the equality-based

@@ -68,7 +68,7 @@ func (r *PVCReconciler) filterResources(object ctrlruntimeclient.Object) bool {
 	// check for pvc config
 	syncConfig := controller.AppliedSync(&cluster).PersistentVolumeClaims
 
-	return controller.FilterResources(ctx, object, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
+	return controller.FilterResourcesWithFinalizer(ctx, object, pvcFinalizerName, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
 }
 
 // Reconcile creates, updates or deletes the host PersistentVolumeClaim matching a virtual one.

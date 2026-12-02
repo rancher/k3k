@@ -65,7 +65,7 @@ func (s *SecretSyncer) filterResources(object client.Object) bool {
 	// check for Secrets Sync Config
 	syncConfig := controller.AppliedSync(&cluster).Secrets
 
-	return controller.FilterResources(ctx, object, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
+	return controller.FilterResourcesWithFinalizer(ctx, object, secretFinalizerName, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
 }
 
 // Reconcile implements reconcile.Reconciler and synchronizes the objects in objs to the host cluster

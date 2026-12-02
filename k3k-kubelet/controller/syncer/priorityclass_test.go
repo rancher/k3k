@@ -91,12 +91,41 @@ func TestPriorityClassSyncerFilterResources(t *testing.T) {
 			filtered:   false,
 		},
 		{
-			name:       "disabled deletion",
+			name:       "disabled deletion of a synced object",
 			syncConfig: v1beta1.PriorityClassSyncConfig{},
 			object: func() *schedulingv1.PriorityClass {
 				deleted := priorityClass.DeepCopy()
 				deletionTime := metav1.NewTime(time.Now())
 				deleted.DeletionTimestamp = &deletionTime
+				deleted.Finalizers = []string{priorityClassFinalizerName}
+
+				return deleted
+			}(),
+			filtered: true,
+		},
+		{
+			name:       "disabled deletion of an object that was never synced",
+			syncConfig: v1beta1.PriorityClassSyncConfig{},
+			object: func() *schedulingv1.PriorityClass {
+				deleted := priorityClass.DeepCopy()
+				deletionTime := metav1.NewTime(time.Now())
+				deleted.DeletionTimestamp = &deletionTime
+
+				return deleted
+			}(),
+			filtered: false,
+		},
+		{
+			name: "non-matching selector deletion of a synced object",
+			syncConfig: v1beta1.PriorityClassSyncConfig{
+				Enabled:  true,
+				Selector: map[string]string{"environment": "staging"}, //nolint:staticcheck
+			},
+			object: func() *schedulingv1.PriorityClass {
+				deleted := priorityClass.DeepCopy()
+				deletionTime := metav1.NewTime(time.Now())
+				deleted.DeletionTimestamp = &deletionTime
+				deleted.Finalizers = []string{priorityClassFinalizerName}
 
 				return deleted
 			}(),

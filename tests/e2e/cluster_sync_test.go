@@ -424,87 +424,95 @@ var _ = When("a shared mode cluster is created", Ordered, Label(syncTestsLabel),
 				Should(Succeed())
 		})
 
-		It("keeps a user-created PersistentVolume when deleting a PVC that was never synced", func() {
-			ctx := GinkgoT().Context()
+		for _, tc := range []struct {
+			name       string
+			pvName     string
+			finalizers []string
+		}{
+			{name: "never synced", pvName: "test-user-pv", finalizers: []string{"e2e.k3k.io/hold"}},
+			// the finalizers are writable by the users of the virtual cluster, so having ours doesn't prove the PVC was synced
+			{name: "never synced but has the k3k finalizer", pvName: "test-user-pv-finalizer", finalizers: []string{"e2e.k3k.io/hold", "pvc.k3k.io/finalizer"}},
+		} {
+			It(fmt.Sprintf("keeps a user-created PersistentVolume when deleting a PVC that was %s", tc.name), func() {
+				ctx := GinkgoT().Context()
 
-			updateSync(func(sync *v1beta1.SyncConfig) {
-				sync.PersistentVolumeClaims = v1beta1.PersistentVolumeClaimSyncConfig{
-					Enabled:       true,
-					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}},
+				updateSync(func(sync *v1beta1.SyncConfig) {
+					sync.PersistentVolumeClaims = v1beta1.PersistentVolumeClaimSyncConfig{
+						Enabled:       true,
+						LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}},
+					}
+				})
+
+				// the PVC syncer deletes the PV with the same name as the PVC when handling a deletion,
+				// which must not happen for a PVC it never synced
+				virtualPV := &corev1.PersistentVolume{
+					ObjectMeta: metav1.ObjectMeta{Name: tc.pvName},
+					Spec: corev1.PersistentVolumeSpec{
+						Capacity:         corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+						AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+						StorageClassName: "",
+						PersistentVolumeSource: corev1.PersistentVolumeSource{
+							HostPath: &corev1.HostPathVolumeSource{Path: "/tmp/" + tc.pvName},
+						},
+					},
 				}
-			})
 
-			// the PVC syncer deletes the PV with the same name as the PVC when handling a deletion,
-			// which must not happen for a PVC it never synced
-			virtualPV := &corev1.PersistentVolume{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-user-pv"},
-				Spec: corev1.PersistentVolumeSpec{
-					Capacity:         corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
-					AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-					StorageClassName: "",
-					PersistentVolumeSource: corev1.PersistentVolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{Path: "/tmp/test-user-pv"},
+				_, err := virtualCluster.Client.CoreV1().PersistentVolumes().Create(ctx, virtualPV, metav1.CreateOptions{})
+				Expect(err).To(Not(HaveOccurred()))
+
+				// a finalizer keeps the PVC terminating, otherwise it is removed before the syncer can see it
+				storageClassName := ""
+				virtualPVC := &corev1.PersistentVolumeClaim{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:       virtualPV.Name,
+						Namespace:  "default",
+						Labels:     map[string]string{"sync": "no"},
+						Finalizers: tc.finalizers,
 					},
-				},
-			}
-
-			_, err := virtualCluster.Client.CoreV1().PersistentVolumes().Create(ctx, virtualPV, metav1.CreateOptions{})
-			Expect(err).To(Not(HaveOccurred()))
-
-			// a finalizer keeps the PVC terminating, otherwise it is removed before the syncer can see it
-			const holdFinalizer = "e2e.k3k.io/hold"
-
-			storageClassName := ""
-			virtualPVC := &corev1.PersistentVolumeClaim{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       virtualPV.Name,
-					Namespace:  "default",
-					Labels:     map[string]string{"sync": "no"},
-					Finalizers: []string{holdFinalizer},
-				},
-				Spec: corev1.PersistentVolumeClaimSpec{
-					AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-					StorageClassName: &storageClassName,
-					VolumeName:       virtualPV.Name,
-					Resources: corev1.VolumeResourceRequirements{
-						Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+					Spec: corev1.PersistentVolumeClaimSpec{
+						AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+						StorageClassName: &storageClassName,
+						VolumeName:       virtualPV.Name,
+						Resources: corev1.VolumeResourceRequirements{
+							Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+						},
 					},
-				},
-			}
+				}
 
-			_, err = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Create(ctx, virtualPVC, metav1.CreateOptions{})
-			Expect(err).To(Not(HaveOccurred()))
+				_, err = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Create(ctx, virtualPVC, metav1.CreateOptions{})
+				Expect(err).To(Not(HaveOccurred()))
 
-			DeferCleanup(func() {
-				// release the PVC, in case the spec failed before doing it
-				patch := []byte(`{"metadata":{"finalizers":null}}`)
-				_, _ = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Patch(context.Background(), virtualPVC.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+				DeferCleanup(func() {
+					// release the PVC, in case the spec failed before doing it
+					patch := []byte(`{"metadata":{"finalizers":null}}`)
+					_, _ = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Patch(context.Background(), virtualPVC.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+				})
+
+				By("deleting the PVC, which stays terminating because of the finalizer")
+
+				err = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Delete(ctx, virtualPVC.Name, metav1.DeleteOptions{})
+				Expect(err).To(Not(HaveOccurred()))
+
+				Eventually(func(g Gomega) {
+					pvc, err := virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Get(ctx, virtualPVC.Name, metav1.GetOptions{})
+					g.Expect(err).To(Not(HaveOccurred()))
+					g.Expect(pvc.DeletionTimestamp.IsZero()).To(BeFalse())
+				}).
+					WithTimeout(time.Minute).
+					WithPolling(time.Second).
+					Should(Succeed())
+
+				By("checking that the PV is kept")
+				Consistently(func(g Gomega) {
+					pv, err := virtualCluster.Client.CoreV1().PersistentVolumes().Get(ctx, virtualPV.Name, metav1.GetOptions{})
+					g.Expect(err).To(Not(HaveOccurred()))
+					g.Expect(pv.DeletionTimestamp.IsZero()).To(BeTrue())
+				}).
+					WithTimeout(time.Second * 15).
+					WithPolling(time.Second).
+					Should(Succeed())
 			})
-
-			By("deleting the PVC, which stays terminating because of the finalizer")
-
-			err = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Delete(ctx, virtualPVC.Name, metav1.DeleteOptions{})
-			Expect(err).To(Not(HaveOccurred()))
-
-			Eventually(func(g Gomega) {
-				pvc, err := virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Get(ctx, virtualPVC.Name, metav1.GetOptions{})
-				g.Expect(err).To(Not(HaveOccurred()))
-				g.Expect(pvc.DeletionTimestamp.IsZero()).To(BeFalse())
-			}).
-				WithTimeout(time.Minute).
-				WithPolling(time.Second).
-				Should(Succeed())
-
-			By("checking that the PV is kept")
-			Consistently(func(g Gomega) {
-				pv, err := virtualCluster.Client.CoreV1().PersistentVolumes().Get(ctx, virtualPV.Name, metav1.GetOptions{})
-				g.Expect(err).To(Not(HaveOccurred()))
-				g.Expect(pv.DeletionTimestamp.IsZero()).To(BeTrue())
-			}).
-				WithTimeout(time.Second * 15).
-				WithPolling(time.Second).
-				Should(Succeed())
-		})
+		}
 
 		It("keeps an unrelated host secret when deleting a secret that was never synced", func() {
 			ctx := GinkgoT().Context()

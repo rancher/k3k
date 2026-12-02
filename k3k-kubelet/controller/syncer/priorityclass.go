@@ -89,7 +89,7 @@ func (r *PriorityClassSyncer) filterResources(object ctrlruntimeclient.Object) b
 	// check for priorityClassConfig
 	syncConfig := controller.AppliedSync(&cluster).PriorityClasses
 
-	return controller.FilterResources(ctx, object, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
+	return controller.FilterResourcesWithFinalizer(ctx, object, priorityClassFinalizerName, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
 }
 
 // Reconcile creates, updates or deletes the host PriorityClass matching a virtual one.

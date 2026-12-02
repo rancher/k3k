@@ -68,7 +68,7 @@ func (r *PVCReconciler) filterResources(object ctrlruntimeclient.Object) bool {
 	// check for pvc config
 	syncConfig := controller.AppliedSync(&cluster).PersistentVolumeClaims
 
-	return controller.FilterResources(ctx, object, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
+	return controller.FilterResourcesWithFinalizer(ctx, object, pvcFinalizerName, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
 }
 
 // Reconcile creates, updates or deletes the host PersistentVolumeClaim matching a virtual one.
@@ -101,9 +101,19 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 			return reconcile.Result{}, err
 		}
 
-		// delete the synced virtual PV
-		if err := r.VirtualClient.Delete(ctx, newPersistentVolume(&virtPVC)); err != nil && !apierrors.IsNotFound(err) {
+		// delete the synced virtual PV, but only if the syncer created it: the PV with the same name could
+		// belong to the users of the virtual cluster, and the finalizer can't tell as they can write it too
+		var virtPV corev1.PersistentVolume
+
+		err := r.VirtualClient.Get(ctx, types.NamespacedName{Name: virtPVC.Name}, &virtPV)
+		if err != nil && !apierrors.IsNotFound(err) {
 			return reconcile.Result{}, err
+		}
+
+		if err == nil && virtPV.Labels[pseudoPVLabel] == "true" {
+			if err := r.VirtualClient.Delete(ctx, &virtPV); err != nil && !apierrors.IsNotFound(err) {
+				return reconcile.Result{}, err
+			}
 		}
 
 		// remove the finalizer after cleaning up the synced pvc

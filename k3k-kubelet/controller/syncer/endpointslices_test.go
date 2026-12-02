@@ -125,6 +125,8 @@ func TestEndpointSliceFilterResources(t *testing.T) {
 	tests := []struct {
 		name             string
 		object           *discoveryv1.EndpointSlice
+		terminating      bool
+		finalizer        bool
 		servicesDisabled bool
 		filtered         bool
 	}{
@@ -152,6 +154,28 @@ func TestEndpointSliceFilterResources(t *testing.T) {
 			filtered: false,
 		},
 		{
+			name:        "terminating synced without service name",
+			object:      withLabels(map[string]string{"special-label": "e2e"}),
+			terminating: true,
+			finalizer:   true,
+			filtered:    true,
+		},
+		{
+			name:        "terminating never synced without service name",
+			object:      withLabels(map[string]string{"special-label": "e2e"}),
+			terminating: true,
+			filtered:    false,
+		},
+		{
+			name: "terminating never synced managed by endpointslice controller",
+			object: withLabels(map[string]string{
+				discoveryv1.LabelServiceName: "my-svc",
+				discoveryv1.LabelManagedBy:   kubernetesEndpointSliceControllerName,
+			}),
+			terminating: true,
+			filtered:    false,
+		},
+		{
 			name:             "services sync disabled",
 			object:           withLabels(map[string]string{discoveryv1.LabelServiceName: "my-svc"}),
 			servicesDisabled: true,
@@ -166,6 +190,16 @@ func TestEndpointSliceFilterResources(t *testing.T) {
 				c.Spec.Sync.Services = v1beta1.ServiceSyncConfig{Enabled: !tt.servicesDisabled}
 			})
 			syncer := newEndpointSliceReconciler(t, cluster, nil)
+
+			if tt.terminating {
+				now := metav1.Now()
+				tt.object.DeletionTimestamp = &now
+			}
+
+			if tt.finalizer {
+				tt.object.Finalizers = []string{endpointSliceFinalizerName}
+			}
+
 			assert.Equal(t, tt.filtered, syncer.filterResources(tt.object))
 		})
 	}

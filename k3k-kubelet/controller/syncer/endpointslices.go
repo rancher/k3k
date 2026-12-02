@@ -141,9 +141,14 @@ func (r *EndpointSliceReconciler) filterResources(object ctrlruntimeclient.Objec
 	epSyncConfig := appliedSync.EndpointSlices
 	serviceSyncConfig := appliedSync.Services
 
-	// If syncing for endpointSlices or services is disabled, only process deletions to allow for cleanup.
+	// A terminating endpointSlice is only processed if it was synced before (it has our finalizer), to clean up
+	// the host copy, even if it no longer passes the checks below (e.g. its labels were changed) or syncing is disabled.
+	if object.GetDeletionTimestamp() != nil {
+		return controllerutil.ContainsFinalizer(object, endpointSliceFinalizerName)
+	}
+
 	if !epSyncConfig.Enabled || !serviceSyncConfig.Enabled {
-		return object.GetDeletionTimestamp() != nil
+		return false
 	}
 
 	if object.GetName() == "kubernetes" {

@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -262,19 +263,14 @@ var _ = When("a shared mode cluster is created", Ordered, Label(syncTestsLabel),
 				Should(Succeed())
 		}
 
-		It("deletes a synced ingress when a selector that doesn't match it is added", func() {
-			ctx := GinkgoT().Context()
-
-			updateSync(func(sync *v1beta1.SyncConfig) {
-				sync.Ingresses = v1beta1.IngressSyncConfig{Enabled: true}
-			})
-
+		newIngress := func(name string) *networkingv1.Ingress {
 			pathType := networkingv1.PathTypePrefix
-			virtualIngress := &networkingv1.Ingress{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-ingress-selector-added", Namespace: "default"},
+
+			return &networkingv1.Ingress{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
 				Spec: networkingv1.IngressSpec{
 					Rules: []networkingv1.IngressRule{{
-						Host: "selector-added.example.com",
+						Host: name + ".example.com",
 						IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{
 							Paths: []networkingv1.HTTPIngressPath{{
 								Path:     "/",
@@ -288,6 +284,49 @@ var _ = When("a shared mode cluster is created", Ordered, Label(syncTestsLabel),
 					}},
 				},
 			}
+		}
+
+		// waitForIngressSelector waits for the syncer to observe a selector added to the Ingresses sync config.
+		// The syncer reads the Cluster from an informer cache, so it can lag behind the update, and an Ingress
+		// deleted in the meantime would be handled with the old config. An Ingress that doesn't match the selector
+		// is synced to the host if the syncer still has the old config, so create them until one is left alone.
+		waitForIngressSelector := func() {
+			GinkgoHelper()
+
+			ctx := GinkgoT().Context()
+			hostTranslator := translate.NewHostTranslator(virtualCluster.Cluster)
+			attempt := 0
+
+			Eventually(func(g Gomega) {
+				attempt++
+
+				probe, err := virtualCluster.Client.NetworkingV1().Ingresses("default").Create(ctx, newIngress(fmt.Sprintf("test-ingress-probe-%d", attempt)), metav1.CreateOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+
+				defer func() {
+					_ = virtualCluster.Client.NetworkingV1().Ingresses("default").Delete(ctx, probe.Name, metav1.DeleteOptions{})
+				}()
+
+				// give the syncer time to sync the probe if it still has the old config
+				time.Sleep(time.Second * 5)
+
+				namespacedName := hostTranslator.NamespacedName(probe)
+				_, err = k8s.NetworkingV1().Ingresses(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the syncer didn't observe the selector yet")
+			}).
+				WithTimeout(time.Minute * 2).
+				WithPolling(time.Second).
+				Should(Succeed())
+		}
+
+		It("deletes a synced ingress when a selector that doesn't match it is added", func() {
+			ctx := GinkgoT().Context()
+
+			updateSync(func(sync *v1beta1.SyncConfig) {
+				sync.Ingresses = v1beta1.IngressSyncConfig{Enabled: true}
+			})
+
+			virtualIngress := newIngress("test-ingress-selector-added")
 
 			virtualIngress, err := virtualCluster.Client.NetworkingV1().Ingresses("default").Create(ctx, virtualIngress, metav1.CreateOptions{})
 			Expect(err).To(Not(HaveOccurred()))
@@ -308,6 +347,9 @@ var _ = When("a shared mode cluster is created", Ordered, Label(syncTestsLabel),
 			updateSync(func(sync *v1beta1.SyncConfig) {
 				sync.Ingresses.LabelSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}}
 			})
+
+			By("waiting for the syncer to observe the selector")
+			waitForIngressSelector()
 
 			By("deleting the ingress in the virtual cluster")
 

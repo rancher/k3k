@@ -135,7 +135,7 @@ func (r *ServiceReconciler) filterResources(object ctrlruntimeclient.Object) boo
 	// check for serviceSyncConfig
 	syncConfig := controller.AppliedSync(&cluster).Services
 
-	return controller.FilterResources(ctx, object, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
+	return controller.FilterResourcesWithFinalizer(ctx, object, serviceFinalizerName, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) //nolint:staticcheck
 }
 
 func (r *ServiceReconciler) service(obj *corev1.Service) *corev1.Service {

@@ -2,8 +2,11 @@ package e2e_test
 
 import (
 	"context"
+	"fmt"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1 "k8s.io/api/core/v1"
@@ -183,6 +186,401 @@ var _ = When("a shared mode cluster is created", Ordered, Label(syncTestsLabel),
 			Consistently(func(g Gomega) {
 				_, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
 				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Second * 15).
+				WithPolling(time.Second).
+				Should(Succeed())
+		})
+
+		It("deletes a synced secret that no longer matches the selector", func() {
+			ctx := GinkgoT().Context()
+			virtualSecret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-secret-relabeled",
+					Namespace: "default",
+					Labels:    map[string]string{"tier": "frontend"},
+				},
+			}
+
+			virtualSecret, err := virtualCluster.Client.CoreV1().Secrets("default").Create(ctx, virtualSecret, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			hostTranslator := translate.NewHostTranslator(virtualCluster.Cluster)
+			namespacedName := hostTranslator.NamespacedName(virtualSecret)
+
+			By("waiting for the secret to be synced to the host")
+			Eventually(func(g Gomega) {
+				_, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			By("relabeling the secret so it no longer matches the selector")
+
+			patch := []byte(`{"metadata":{"labels":{"tier":"cache"}}}`)
+			_, err = virtualCluster.Client.CoreV1().Secrets("default").Patch(ctx, virtualSecret.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			By("deleting the secret in the virtual cluster")
+
+			err = virtualCluster.Client.CoreV1().Secrets("default").Delete(ctx, virtualSecret.Name, metav1.DeleteOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			Eventually(func(g Gomega) {
+				_, err := virtualCluster.Client.CoreV1().Secrets("default").Get(ctx, virtualSecret.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				_, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+		})
+	})
+
+	When("the sync configuration changes after resources were synced", func() {
+		// updateSync applies fn to the sync configuration of the virtual cluster, retrying on conflicts
+		updateSync := func(fn func(sync *v1beta1.SyncConfig)) {
+			GinkgoHelper()
+
+			Eventually(func(g Gomega) {
+				ctx := GinkgoT().Context()
+
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(virtualCluster.Cluster), virtualCluster.Cluster)).To(Succeed())
+				fn(virtualCluster.Cluster.Spec.Sync)
+				g.Expect(k8sClient.Update(ctx, virtualCluster.Cluster)).To(Succeed())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+		}
+
+		newIngress := func(name string) *networkingv1.Ingress {
+			pathType := networkingv1.PathTypePrefix
+
+			return &networkingv1.Ingress{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+				Spec: networkingv1.IngressSpec{
+					Rules: []networkingv1.IngressRule{{
+						Host: name + ".example.com",
+						IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{
+							Paths: []networkingv1.HTTPIngressPath{{
+								Path:     "/",
+								PathType: &pathType,
+								Backend: networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{
+									Name: "test-svc",
+									Port: networkingv1.ServiceBackendPort{Number: 8888},
+								}},
+							}},
+						}},
+					}},
+				},
+			}
+		}
+
+		// waitForIngressSelector waits for the syncer to observe a selector added to the Ingresses sync config.
+		// The syncer reads the Cluster from an informer cache, so it can lag behind the update, and an Ingress
+		// deleted in the meantime would be handled with the old config. An Ingress that doesn't match the selector
+		// is synced to the host if the syncer still has the old config, so create them until one is left alone.
+		waitForIngressSelector := func() {
+			GinkgoHelper()
+
+			ctx := GinkgoT().Context()
+			hostTranslator := translate.NewHostTranslator(virtualCluster.Cluster)
+			attempt := 0
+
+			Eventually(func(g Gomega) {
+				attempt++
+
+				probe, err := virtualCluster.Client.NetworkingV1().Ingresses("default").Create(ctx, newIngress(fmt.Sprintf("test-ingress-probe-%d", attempt)), metav1.CreateOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+
+				defer func() {
+					_ = virtualCluster.Client.NetworkingV1().Ingresses("default").Delete(ctx, probe.Name, metav1.DeleteOptions{})
+				}()
+
+				// give the syncer time to sync the probe if it still has the old config
+				time.Sleep(time.Second * 5)
+
+				namespacedName := hostTranslator.NamespacedName(probe)
+				_, err = k8s.NetworkingV1().Ingresses(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the syncer didn't observe the selector yet")
+			}).
+				WithTimeout(time.Minute * 2).
+				WithPolling(time.Second).
+				Should(Succeed())
+		}
+
+		It("deletes a synced ingress when a selector that doesn't match it is added", func() {
+			ctx := GinkgoT().Context()
+
+			updateSync(func(sync *v1beta1.SyncConfig) {
+				sync.Ingresses = v1beta1.IngressSyncConfig{Enabled: true}
+			})
+
+			virtualIngress := newIngress("test-ingress-selector-added")
+
+			virtualIngress, err := virtualCluster.Client.NetworkingV1().Ingresses("default").Create(ctx, virtualIngress, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			hostTranslator := translate.NewHostTranslator(virtualCluster.Cluster)
+			namespacedName := hostTranslator.NamespacedName(virtualIngress)
+
+			By("waiting for the ingress to be synced to the host")
+			Eventually(func(g Gomega) {
+				_, err := k8s.NetworkingV1().Ingresses(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			By("adding a selector the ingress doesn't match")
+			updateSync(func(sync *v1beta1.SyncConfig) {
+				sync.Ingresses.LabelSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}}
+			})
+
+			By("waiting for the syncer to observe the selector")
+			waitForIngressSelector()
+
+			By("deleting the ingress in the virtual cluster")
+
+			err = virtualCluster.Client.NetworkingV1().Ingresses("default").Delete(ctx, virtualIngress.Name, metav1.DeleteOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			Eventually(func(g Gomega) {
+				_, err := virtualCluster.Client.NetworkingV1().Ingresses("default").Get(ctx, virtualIngress.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				_, err := k8s.NetworkingV1().Ingresses(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+		})
+
+		It("deletes a synced secret when the secrets sync is disabled", func() {
+			ctx := GinkgoT().Context()
+
+			updateSync(func(sync *v1beta1.SyncConfig) {
+				sync.Secrets = v1beta1.SecretSyncConfig{Enabled: true}
+			})
+
+			virtualSecret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "test-secret-sync-disabled", Namespace: "default"}}
+
+			virtualSecret, err := virtualCluster.Client.CoreV1().Secrets("default").Create(ctx, virtualSecret, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			hostTranslator := translate.NewHostTranslator(virtualCluster.Cluster)
+			namespacedName := hostTranslator.NamespacedName(virtualSecret)
+
+			By("waiting for the secret to be synced to the host")
+			Eventually(func(g Gomega) {
+				_, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			By("disabling the secrets sync")
+			updateSync(func(sync *v1beta1.SyncConfig) {
+				sync.Secrets.Enabled = false
+			})
+
+			By("deleting the secret in the virtual cluster")
+
+			err = virtualCluster.Client.CoreV1().Secrets("default").Delete(ctx, virtualSecret.Name, metav1.DeleteOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			Eventually(func(g Gomega) {
+				_, err := virtualCluster.Client.CoreV1().Secrets("default").Get(ctx, virtualSecret.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				_, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+		})
+
+		for _, tc := range []struct {
+			name       string
+			pvName     string
+			finalizers []string
+		}{
+			{name: "never synced", pvName: "test-user-pv", finalizers: []string{"e2e.k3k.io/hold"}},
+			// the finalizers are writable by the users of the virtual cluster, so having ours doesn't prove the PVC was synced
+			{name: "never synced but has the k3k finalizer", pvName: "test-user-pv-finalizer", finalizers: []string{"e2e.k3k.io/hold", "pvc.k3k.io/finalizer"}},
+		} {
+			It(fmt.Sprintf("keeps a user-created PersistentVolume when deleting a PVC that was %s", tc.name), func() {
+				ctx := GinkgoT().Context()
+
+				updateSync(func(sync *v1beta1.SyncConfig) {
+					sync.PersistentVolumeClaims = v1beta1.PersistentVolumeClaimSyncConfig{
+						Enabled:       true,
+						LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}},
+					}
+				})
+
+				// the PVC syncer deletes the PV with the same name as the PVC when handling a deletion,
+				// which must not happen for a PVC it never synced
+				virtualPV := &corev1.PersistentVolume{
+					ObjectMeta: metav1.ObjectMeta{Name: tc.pvName},
+					Spec: corev1.PersistentVolumeSpec{
+						Capacity:         corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+						AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+						StorageClassName: "",
+						PersistentVolumeSource: corev1.PersistentVolumeSource{
+							HostPath: &corev1.HostPathVolumeSource{Path: "/tmp/" + tc.pvName},
+						},
+					},
+				}
+
+				_, err := virtualCluster.Client.CoreV1().PersistentVolumes().Create(ctx, virtualPV, metav1.CreateOptions{})
+				Expect(err).To(Not(HaveOccurred()))
+
+				// a finalizer keeps the PVC terminating, otherwise it is removed before the syncer can see it
+				storageClassName := ""
+				virtualPVC := &corev1.PersistentVolumeClaim{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:       virtualPV.Name,
+						Namespace:  "default",
+						Labels:     map[string]string{"sync": "no"},
+						Finalizers: tc.finalizers,
+					},
+					Spec: corev1.PersistentVolumeClaimSpec{
+						AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+						StorageClassName: &storageClassName,
+						VolumeName:       virtualPV.Name,
+						Resources: corev1.VolumeResourceRequirements{
+							Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+						},
+					},
+				}
+
+				_, err = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Create(ctx, virtualPVC, metav1.CreateOptions{})
+				Expect(err).To(Not(HaveOccurred()))
+
+				DeferCleanup(func() {
+					// release the PVC, in case the spec failed before doing it
+					patch := []byte(`{"metadata":{"finalizers":null}}`)
+					_, _ = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Patch(context.Background(), virtualPVC.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+				})
+
+				By("deleting the PVC, which stays terminating because of the finalizer")
+
+				err = virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Delete(ctx, virtualPVC.Name, metav1.DeleteOptions{})
+				Expect(err).To(Not(HaveOccurred()))
+
+				Eventually(func(g Gomega) {
+					pvc, err := virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Get(ctx, virtualPVC.Name, metav1.GetOptions{})
+					g.Expect(err).To(Not(HaveOccurred()))
+					g.Expect(pvc.DeletionTimestamp.IsZero()).To(BeFalse())
+				}).
+					WithTimeout(time.Minute).
+					WithPolling(time.Second).
+					Should(Succeed())
+
+				By("checking that the PV is kept")
+				Consistently(func(g Gomega) {
+					pv, err := virtualCluster.Client.CoreV1().PersistentVolumes().Get(ctx, virtualPV.Name, metav1.GetOptions{})
+					g.Expect(err).To(Not(HaveOccurred()))
+					g.Expect(pv.DeletionTimestamp.IsZero()).To(BeTrue())
+				}).
+					WithTimeout(time.Second * 15).
+					WithPolling(time.Second).
+					Should(Succeed())
+			})
+		}
+
+		It("keeps an unrelated host secret when deleting a secret that was never synced", func() {
+			ctx := GinkgoT().Context()
+
+			updateSync(func(sync *v1beta1.SyncConfig) {
+				sync.Secrets = v1beta1.SecretSyncConfig{
+					Enabled:       true,
+					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}},
+				}
+			})
+
+			// a finalizer keeps the secret terminating, and it doesn't match the selector so it is never synced
+			const holdFinalizer = "e2e.k3k.io/hold"
+
+			virtualSecret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test-secret-never-synced",
+					Namespace:  "default",
+					Labels:     map[string]string{"sync": "no"},
+					Finalizers: []string{holdFinalizer},
+				},
+			}
+
+			// the syncer deletes the host object with the translated name when handling a deletion, which must
+			// not happen for a secret it never synced, even if an unrelated host object has that name
+			hostTranslator := translate.NewHostTranslator(virtualCluster.Cluster)
+			namespacedName := hostTranslator.NamespacedName(virtualSecret)
+
+			hostSecret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: namespacedName.Name, Namespace: namespacedName.Namespace},
+				StringData: map[string]string{"key": "value"},
+			}
+
+			_, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Create(ctx, hostSecret, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			DeferCleanup(func() {
+				_ = k8s.CoreV1().Secrets(namespacedName.Namespace).Delete(context.Background(), namespacedName.Name, metav1.DeleteOptions{})
+			})
+
+			_, err = virtualCluster.Client.CoreV1().Secrets("default").Create(ctx, virtualSecret, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			DeferCleanup(func() {
+				// release the secret, in case the spec failed before doing it
+				patch := []byte(`{"metadata":{"finalizers":null}}`)
+				_, _ = virtualCluster.Client.CoreV1().Secrets("default").Patch(context.Background(), virtualSecret.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+			})
+
+			By("deleting the secret, which stays terminating because of the finalizer")
+
+			err = virtualCluster.Client.CoreV1().Secrets("default").Delete(ctx, virtualSecret.Name, metav1.DeleteOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			Eventually(func(g Gomega) {
+				secret, err := virtualCluster.Client.CoreV1().Secrets("default").Get(ctx, virtualSecret.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+				g.Expect(secret.DeletionTimestamp.IsZero()).To(BeFalse())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			By("checking that the unrelated host secret is kept")
+			Consistently(func(g Gomega) {
+				secret, err := k8s.CoreV1().Secrets(namespacedName.Namespace).Get(ctx, namespacedName.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+				g.Expect(secret.DeletionTimestamp.IsZero()).To(BeTrue())
 			}).
 				WithTimeout(time.Second * 15).
 				WithPolling(time.Second).

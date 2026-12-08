@@ -58,6 +58,49 @@ func TestIngressReconcilerDeletion(t *testing.T) {
 	}
 }
 
+func TestIngressFilterHostIngress(t *testing.T) {
+	now := metav1.Now()
+
+	tests := []struct {
+		name        string
+		labels      map[string]string
+		terminating bool
+		want        bool
+	}{
+		{name: "matching", labels: map[string]string{"sync": "yes"}, want: true},
+		{name: "not matching", labels: map[string]string{"sync": "no"}, want: false},
+		// the host watch must not bypass the selector, or Reconcile would recreate the host copy
+		{name: "terminating and matching", labels: map[string]string{"sync": "yes"}, terminating: true, want: true},
+		{name: "terminating and not matching", labels: map[string]string{"sync": "no"}, terminating: true, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := newTestCluster(func(c *v1beta1.Cluster) {
+				c.Spec.Sync.Ingresses = v1beta1.IngressSyncConfig{
+					Enabled:       true,
+					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}},
+				}
+			})
+			reconciler := newIngressReconciler(t, cluster, nil)
+
+			hostIngress := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{
+				Name:   "web",
+				Labels: map[string]string{translate.ClusterNameLabel: testClusterName},
+			}}
+			for k, v := range tt.labels {
+				hostIngress.Labels[k] = v
+			}
+
+			if tt.terminating {
+				hostIngress.DeletionTimestamp = &now
+			}
+
+			assert.Equal(t, tt.want, reconciler.filterHostIngress(hostIngress))
+		})
+	}
+}
+
 func newIngressReconciler(t *testing.T, cluster *v1beta1.Cluster, virtualObjects []client.Object, hostObjects ...client.Object) *IngressReconciler {
 	t.Helper()
 

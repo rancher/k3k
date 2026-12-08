@@ -568,6 +568,8 @@ type Addon struct {
 }
 
 // PersistenceConfig specifies options for persisting etcd data.
+//
+// +kubebuilder:validation:XValidation:message="field storageRequestSize is immutable once set",rule="!has(oldSelf.storageRequestSize) || has(self.storageRequestSize)"
 type PersistenceConfig struct {
 	// Type specifies the persistence mode.
 	//
@@ -585,8 +587,8 @@ type PersistenceConfig struct {
 	// It must be greater than zero.
 	//
 	// +kubebuilder:default="2G"
+	// +kubebuilder:validation:XValidation:message="field is immutable",rule="self == oldSelf"
 	// +kubebuilder:validation:XValidation:message="storageRequestSize must be greater than zero",rule="quantity(string(self)).isGreaterThan(quantity('0'))"
-	// +k8s:immutable
 	// +optional
 	StorageRequestSize *resource.Quantity `json:"storageRequestSize,omitempty"`
 }

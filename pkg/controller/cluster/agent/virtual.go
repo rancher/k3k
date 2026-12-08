@@ -1,11 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"text/template"
 
 	"go.yaml.in/yaml/v4"
 	"k8s.io/apimachinery/pkg/types"
@@ -14,6 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	cryptorand "crypto/rand"
+	"crypto/sha256"
+
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,12 +30,22 @@ import (
 	"github.com/rancher/k3k/pkg/controller/cluster/mounts"
 )
 
+//go:embed templates/*
+var templates embed.FS
+
 const (
 	// VirtualNodeMode is the agent mode where a cluster runs its own k3s agents.
 	VirtualNodeMode          = "virtual"
 	virtualNodeAgentName     = "agent"
 	deploymentDetectedReason = "DeploymentDetected"
 	reconcilingAction        = "Reconciling"
+
+	k3sConfigDir  = "/opt/rancher/k3s/"
+	entrypointDir = "/opt/rancher/entrypoint/"
+
+	// entrypointHashAnnotation is set on the virtual agent pods with a hash of the entrypoint data.
+	// This ensures agents will restart when entrypoint script changes.
+	entrypointHashAnnotation = "k3k.io/entrypoint-hash"
 )
 
 const deprecationWarning = "Using Deployments for virtual mode agents is deprecated and will be replaced with StatefulSets"
@@ -84,11 +100,13 @@ func (v *VirtualAgent) EnsureResources(ctx context.Context) error {
 	if dep != nil {
 		allErrs = errors.Join(
 			v.config(ctx, true),
+			v.entrypoint(ctx),
 			v.deployment(ctx),
 		)
 	} else {
 		allErrs = errors.Join(
 			v.config(ctx, false),
+			v.entrypoint(ctx),
 			v.nodePassword(ctx),
 			v.headlessService(ctx),
 			v.statefulset(ctx),
@@ -141,6 +159,59 @@ func (v *VirtualAgent) config(ctx context.Context, withNodeID bool) error {
 	return v.ensureObject(ctx, configSecret)
 }
 
+func (v *VirtualAgent) entrypoint(ctx context.Context) error {
+	entrypoint, err := v.parseEntrypointTemplate()
+	if err != nil {
+		return err
+	}
+
+	entrypointSecret := &corev1.Secret{
+		TypeMeta: metav1.TypeMeta{
+			Kind:       "Secret",
+			APIVersion: "v1",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      entrypointSecretName(v.cluster.Name),
+			Namespace: v.cluster.Namespace,
+		},
+		Data: map[string][]byte{
+			"entrypoint.sh": entrypoint,
+		},
+	}
+
+	return v.ensureObject(ctx, entrypointSecret)
+}
+
+func (v *VirtualAgent) parseEntrypointTemplate() ([]byte, error) {
+	tmpl, err := templates.ReadFile("templates/entrypoint.sh")
+	if err != nil {
+		return nil, err
+	}
+
+	tmplCmd, err := template.New("").Option("missingkey=error").Parse(string(tmpl))
+	if err != nil {
+		return nil, err
+	}
+
+	var runtimeClass string
+	if v.cluster.Spec.RuntimeClassName != nil {
+		runtimeClass = *v.cluster.Spec.RuntimeClassName
+	}
+
+	var output bytes.Buffer
+
+	err = tmplCmd.Execute(&output, map[string]string{
+		"AGENT_CONFIG":  filepath.Join(k3sConfigDir, "config.yaml"),
+		"EXTRA_ARGS":    strings.Join(v.cluster.Spec.AgentArgs, " "),
+		"RUNTIME_CLASS": runtimeClass,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return output.Bytes(), nil
+}
+
 func virtualAgentData(serviceIP, token string, withNodeID bool) ([]byte, error) {
 	agentConfig := virtualAgentConfig{
 		Server:     "https://" + serviceIP,
@@ -173,6 +244,11 @@ func (v *VirtualAgent) deployment(ctx context.Context) error {
 		podSpec.Containers[0].VolumeMounts = append(podSpec.Containers[0].VolumeMounts, volMounts...)
 	}
 
+	entrypointAnnotation, err := v.entrypointAnnotation(ctx)
+	if err != nil {
+		return err
+	}
+
 	deployment := &appsv1.Deployment{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "Deployment",
@@ -188,7 +264,8 @@ func (v *VirtualAgent) deployment(ctx context.Context) error {
 			Selector: &selector,
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: selector.MatchLabels,
+					Labels:      selector.MatchLabels,
+					Annotations: entrypointAnnotation,
 				},
 				Spec: podSpec,
 			},
@@ -267,6 +344,10 @@ func (v *VirtualAgent) statefulset(ctx context.Context) error {
 		MountPath: "/etc/rancher/node/",
 	})
 
+	entrypointAnnotation, err := v.entrypointAnnotation(ctx)
+	if err != nil {
+		return err
+	}
 	ss := &appsv1.StatefulSet{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "StatefulSet",
@@ -283,7 +364,8 @@ func (v *VirtualAgent) statefulset(ctx context.Context) error {
 			PodManagementPolicy: appsv1.ParallelPodManagement,
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: selector.MatchLabels,
+					Labels:      selector.MatchLabels,
+					Annotations: entrypointAnnotation,
 				},
 				Spec: podSpec,
 			},
@@ -297,9 +379,6 @@ func (v *VirtualAgent) podSpec(ctx context.Context, image, name string) corev1.P
 	log := ctrl.LoggerFrom(ctx)
 
 	var limit corev1.ResourceList
-
-	args := v.cluster.Spec.AgentArgs
-	args = append([]string{"agent", "--config", "/opt/rancher/k3s/config.yaml"}, args...)
 
 	if v.ImageRegistry != "" {
 		image = v.ImageRegistry + "/" + image
@@ -333,6 +412,20 @@ func (v *VirtualAgent) podSpec(ctx context.Context, image, name string) corev1.P
 							{
 								Key:  "config.yaml",
 								Path: "config.yaml",
+							},
+						},
+					},
+				},
+			},
+			{
+				Name: "entrypoint",
+				VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{
+						SecretName: entrypointSecretName(v.cluster.Name),
+						Items: []corev1.KeyToPath{
+							{
+								Key:  "entrypoint.sh",
+								Path: "entrypoint.sh",
 							},
 						},
 					},
@@ -383,19 +476,32 @@ func (v *VirtualAgent) podSpec(ctx context.Context, image, name string) corev1.P
 				SecurityContext: &corev1.SecurityContext{
 					Privileged: new(true),
 				},
-				Args: args,
 				Command: []string{
-					"/bin/k3s",
+					"sh", filepath.Join(entrypointDir, "entrypoint.sh"),
 				},
 				Resources: corev1.ResourceRequirements{
 					Limits: limit,
 				},
-				Env: v.cluster.Spec.AgentEnvs,
+				Env: []corev1.EnvVar{
+					{
+						Name: "POD_NAME",
+						ValueFrom: &corev1.EnvVarSource{
+							FieldRef: &corev1.ObjectFieldSelector{
+								FieldPath: "metadata.name",
+							},
+						},
+					},
+				},
 				VolumeMounts: []corev1.VolumeMount{
 					{
 						Name:      "config",
 						MountPath: "/opt/rancher/k3s/",
 						ReadOnly:  false,
+					},
+					{
+						Name:      "entrypoint",
+						MountPath: entrypointDir,
+						ReadOnly:  true,
 					},
 					{
 						Name:      "run",
@@ -431,6 +537,8 @@ func (v *VirtualAgent) podSpec(ctx context.Context, image, name string) corev1.P
 			},
 		},
 	}
+
+	podSpec.Containers[0].Env = append(podSpec.Containers[0].Env, v.cluster.Spec.AgentEnvs...)
 
 	// specify resource limits if specified for the servers.
 	if v.cluster.Spec.WorkerLimit != nil {
@@ -516,4 +624,22 @@ func (v *VirtualAgent) nodePassword(ctx context.Context) error {
 	}
 
 	return ctrlruntimeclient.IgnoreAlreadyExists(v.client.Create(ctx, &nodePasswordSecret))
+}
+
+func (v *VirtualAgent) entrypointAnnotation(ctx context.Context) (map[string]string, error) {
+	var entrypointSecret corev1.Secret
+
+	nn := types.NamespacedName{
+		Name:      entrypointSecretName(v.cluster.Name),
+		Namespace: v.cluster.Namespace,
+	}
+	if err := v.client.Get(ctx, nn, &entrypointSecret); err != nil {
+		return nil, err
+	}
+
+	hash := sha256.Sum256([]byte(entrypointSecret.Data["entrypoint.sh"]))
+
+	return map[string]string{
+		entrypointHashAnnotation: hex.EncodeToString(hash[:]),
+	}, nil
 }

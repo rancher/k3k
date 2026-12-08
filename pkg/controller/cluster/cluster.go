@@ -579,6 +579,10 @@ func (c *Reconciler) reconcile(ctx context.Context, cluster *v1beta1.Cluster) er
 		return err
 	}
 
+	if err := c.ensureServerEntrypoint(ctx, cluster, s); err != nil {
+		return err
+	}
+
 	if err := c.server(ctx, cluster, s, exposeSANs); err != nil {
 		return err
 	}
@@ -1271,4 +1275,25 @@ func validateSyncConfiguration(sync *v1beta1.SyncConfig) error {
 	}
 
 	return nil
+}
+
+func (c *Reconciler) ensureServerEntrypoint(ctx context.Context, cluster *v1beta1.Cluster, server *server.Server) error {
+	entrypointSecret, err := server.Entrypoint()
+	if err != nil {
+		return err
+	}
+
+	currentEntrypointSecret := entrypointSecret.DeepCopy()
+
+	_, err = controllerutil.CreateOrUpdate(ctx, c.Client, currentEntrypointSecret, func() error {
+		if err := controllerutil.SetControllerReference(cluster, currentEntrypointSecret, c.Client.Scheme()); err != nil {
+			return err
+		}
+
+		currentEntrypointSecret.Data = entrypointSecret.Data
+
+		return nil
+	})
+
+	return err
 }

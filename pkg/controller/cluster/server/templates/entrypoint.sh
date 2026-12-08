@@ -1,7 +1,3 @@
-package server
-
-// StartupCommand is the template string for the startup command for k3k servers in different modes
-var StartupCommand = `
 info()
 {
     echo "[INFO] [$(date +"%c")]" "$@"
@@ -189,4 +185,4 @@ case "{{.CLUSTER_MODE}}" in
     "single"|*)
         start_single_node
         ;;
-esac`
+esac

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/virtual-kubelet/virtual-kubelet/node/nodeutil"
@@ -49,7 +51,7 @@ func (k *kubelet) registerNode(agentIP, podIP string, cfg config) error {
 
 func nodeOpt(mux *http.ServeMux, tlsConfig *tls.Config, port int) nodeutil.NodeOpt {
 	return func(c *nodeutil.NodeConfig) error {
-		c.Handler = mux
+		c.Handler = ignoreStderrWithTTY(mux)
 		c.TLSConfig = tlsConfig
 
 		c.HTTPListenAddr = fmt.Sprintf(":%d", port)
@@ -95,6 +97,39 @@ func loadTLSConfig(cfg config, token, agentIP, podIP string) (*tls.Config, error
 	return &tls.Config{
 		Certificates: []tls.Certificate{*tlsCrt},
 	}, nil
+}
+
+// ignoreStderrWithTTY wraps the kubelet handler to serve the exec and attach requests that ask
+// for both a TTY and stderr, dropping stderr from them.
+//
+// With a TTY the container runtime merges stderr into stdout, so a separate stderr stream is never
+// written. The upstream kubelet drops it from such a request, but the virtual-kubelet handlers
+// reject the request with a 400 ("cannot exec with tty and stderr"). That breaks the clients that
+// always ask for both, like the shells of the Rancher UI.
+func ignoreStderrWithTTY(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/exec/") && !strings.HasPrefix(r.URL.Path, "/attach/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		query := r.URL.Query()
+		if query.Get("tty") != "1" || query.Get("error") != "1" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		query.Del("error")
+
+		// handlers must not modify the request they receive, so pass on a copy
+		r2 := new(http.Request)
+		*r2 = *r
+		r2.URL = new(url.URL)
+		*r2.URL = *r.URL
+		r2.URL.RawQuery = query.Encode()
+
+		next.ServeHTTP(w, r2)
+	})
 }
 
 func readyz(serverIP string) http.Handler {

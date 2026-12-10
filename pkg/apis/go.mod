@@ -1,6 +1,6 @@
 module github.com/rancher/k3k/pkg/apis
 
-go 1.27.4
+go 1.27.5
 
 require (
 	k8s.io/api v0.37.2

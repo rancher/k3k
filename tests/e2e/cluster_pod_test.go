@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -880,6 +882,47 @@ var _ = Context("In a shared cluster", Label(podTestsLabel), Ordered, func() {
 					WithTimeout(time.Second * 30).
 					Should(Succeed())
 			}
+		})
+	})
+
+	When("calling the kubelet API from a Pod", func() {
+		var (
+			nginxPod   *corev1.Pod
+			kubeletURL string
+		)
+
+		BeforeAll(func(ctx context.Context) {
+			nginxPod, _ = virtualCluster.NewNginxPod("")
+
+			agentPods := listAgentPods(ctx, virtualCluster)
+			Expect(agentPods).To(Not(BeEmpty()))
+
+			agentPod := agentPods[0]
+			kubeletPort := agentPod.Spec.Containers[0].Ports[0].ContainerPort
+			kubeletURL = "https://" + net.JoinHostPort(agentPod.Status.PodIP, strconv.Itoa(int(kubeletPort)))
+		})
+
+		It("should reject unauthenticated requests", func() {
+			// the exec itself goes through the virtual cluster API server, authenticated with its client certificate
+			Eventually(func(g Gomega) {
+				stdout, _, err := virtualCluster.ExecCmd(nginxPod, "curl -sk -o /dev/null -w '%{http_code}' "+kubeletURL+"/runningpods/")
+				g.Expect(err).To(Not(HaveOccurred()))
+				g.Expect(stdout).To(Equal("401"))
+			}).
+				WithPolling(time.Second).
+				WithTimeout(time.Second * 30).
+				Should(Succeed())
+		})
+
+		It("should serve the readyz endpoint without authentication", func() {
+			Eventually(func(g Gomega) {
+				stdout, _, err := virtualCluster.ExecCmd(nginxPod, "curl -sk "+kubeletURL+"/readyz")
+				g.Expect(err).To(Not(HaveOccurred()))
+				g.Expect(stdout).To(Equal("ok"))
+			}).
+				WithPolling(time.Second).
+				WithTimeout(time.Second * 30).
+				Should(Succeed())
 		})
 	})
 })

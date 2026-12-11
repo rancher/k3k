@@ -5,10 +5,15 @@ import (
 	"os"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
+	"github.com/rancher/k3k/pkg/controller/cluster"
 	fwk3k "github.com/rancher/k3k/tests/framework/k3k"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -149,9 +154,7 @@ var _ = When("a cluster with addon configuration is used with addons secret in t
 })
 
 var _ = When("a cluster with addon configuration is used with addons secret in the different namespace", Label(addonsTestsLabel), func() {
-	var virtualCluster *VirtualCluster
-
-	BeforeEach(func() {
+	It("will not be provisioned and will not copy the addon secret", func() {
 		ctx := context.Background()
 
 		namespace := fwk3k.CreateNamespace(k8s)
@@ -165,49 +168,36 @@ var _ = When("a cluster with addon configuration is used with addons secret in t
 			fwk3k.DeleteNamespaces(k8s, namespace.Name, secretNamespace.Name)
 		})
 
-		cluster := NewCluster(namespace.Name)
+		virtualCluster := NewCluster(namespace.Name)
 
-		cluster.Spec.Addons = []v1beta1.Addon{
+		virtualCluster.Spec.Addons = []v1beta1.Addon{
 			{
 				SecretNamespace: secretNamespace.Name,
 				SecretRef:       addonsSecretName,
 			},
 		}
 
-		CreateCluster(cluster)
-
-		virtualClient, restConfig := NewVirtualK8sClientAndConfig(cluster)
-
-		virtualCluster = &VirtualCluster{
-			Cluster:    cluster,
-			RestConfig: restConfig,
-			Client:     virtualClient,
-		}
-	})
-
-	It("will load the addon manifest in server pod and deploys the pod", func() {
-		ctx := context.Background()
-
-		serverPods := listServerPods(ctx, virtualCluster)
-
-		Expect(len(serverPods)).To(Equal(1))
-		serverPod := serverPods[0]
-
-		addonContent, err := readFileWithinPod(ctx, k8s, restcfg, serverPod.Name, serverPod.Namespace, addonManifestMountPath)
-		Expect(err).To(Not(HaveOccurred()))
-
-		addonTestFile, err := os.ReadFile("testdata/addons/nginx.yaml")
-		Expect(err).To(Not(HaveOccurred()))
-		Expect(addonContent).To(Equal(addonTestFile))
+		Expect(k8sClient.Create(ctx, virtualCluster)).To(Succeed())
 
 		Eventually(func(g Gomega) {
-			nginxPod, err := virtualCluster.Client.CoreV1().Pods("default").Get(ctx, "nginx-addon", metav1.GetOptions{})
-			g.Expect(err).To(Not(HaveOccurred()))
-			g.Expect(nginxPod.Status.Phase).To(Equal(corev1.PodRunning))
+			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(virtualCluster), virtualCluster)
+			g.Expect(err).NotTo(HaveOccurred())
+
+			g.Expect(virtualCluster.Status.Phase).To(Equal(v1beta1.ClusterPending))
+
+			cond := meta.FindStatusCondition(virtualCluster.Status.Conditions, cluster.ConditionReady)
+			g.Expect(cond).NotTo(BeNil())
+			g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(cond.Reason).To(Equal(cluster.ReasonValidationFailed))
+			g.Expect(cond.Message).To(ContainSubstring("spec.addons"))
 		}).
-			WithTimeout(time.Minute * 3).
-			WithPolling(time.Second * 5).
+			WithPolling(time.Second * 2).
+			WithTimeout(time.Second * 30).
 			Should(Succeed())
+
+		// the addon secret is not copied into the cluster namespace
+		err = k8sClient.Get(ctx, client.ObjectKey{Name: addonsSecretName, Namespace: namespace.Name}, &corev1.Secret{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
 	})
 })
 

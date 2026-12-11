@@ -1097,6 +1097,17 @@ func validate(cluster *v1beta1.Cluster, policy *v1beta1.VirtualClusterPolicy) er
 		return fmt.Errorf("%w: mode %q is not allowed by the policy %q", ErrClusterValidation, cluster.Spec.Mode, policy.Name)
 	}
 
+	// referenced Secrets are only read from the Cluster namespace
+	if ref := cluster.Spec.TokenSecretRef; ref != nil && ref.Namespace != "" && ref.Namespace != cluster.Namespace {
+		return fmt.Errorf("%w: spec.tokenSecretRef.namespace must be empty or %q", ErrClusterValidation, cluster.Namespace)
+	}
+
+	for _, addon := range cluster.Spec.Addons {
+		if addon.SecretNamespace != "" && addon.SecretNamespace != cluster.Namespace {
+			return fmt.Errorf("%w: spec.addons secretNamespace of %q must be empty or %q", ErrClusterValidation, addon.SecretRef, cluster.Namespace)
+		}
+	}
+
 	if cluster.Spec.CustomCAs != nil && cluster.Spec.CustomCAs.Enabled {
 		if err := validateCustomCACerts(cluster.Spec.CustomCAs.Sources); err != nil {
 			return fmt.Errorf("%w: %w", ErrClusterValidation, err)

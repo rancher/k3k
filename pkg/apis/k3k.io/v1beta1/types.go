@@ -122,7 +122,7 @@ type ClusterSpec struct {
 	PriorityClass string `json:"priorityClass,omitempty"`
 
 	// TokenSecretRef is a Secret reference containing the token used by worker nodes to join the cluster.
-	// The Secret must have a "token" field in its data.
+	// The Secret must have a "token" field in its data, and be in the same namespace as the Cluster.
 	//
 	// +optional
 	TokenSecretRef *corev1.SecretReference `json:"tokenSecretRef,omitempty"`
@@ -560,7 +560,7 @@ const (
 
 // Addon specifies a Secret containing YAML to be deployed on cluster startup.
 type Addon struct {
-	// SecretNamespace is the namespace of the Secret.
+	// SecretNamespace is the namespace of the Secret. It must be empty or the namespace of the Cluster.
 	SecretNamespace string `json:"secretNamespace,omitempty"`
 
 	// SecretRef is the name of the Secret.

@@ -643,37 +643,15 @@ func (s *Server) buildAddonsVolumes(ctx context.Context) ([]corev1.Volume, []cor
 	)
 
 	for _, addon := range s.cluster.Spec.Addons {
-		namespace := s.cluster.Namespace
-		if addon.SecretNamespace != "" {
-			namespace = addon.SecretNamespace
-		}
-
+		// the addon Secret is always read from the Cluster namespace
 		nn := types.NamespacedName{
 			Name:      addon.SecretRef,
-			Namespace: namespace,
+			Namespace: s.cluster.Namespace,
 		}
 
 		var addons corev1.Secret
 		if err := s.client.Get(ctx, nn, &addons); err != nil {
 			return nil, nil, err
-		}
-
-		// skip creating the addon secret if it already exists and in the same namespace as the cluster
-		if namespace != s.cluster.Namespace {
-			clusterAddons := corev1.Secret{
-				Kind:       "Secret",
-				APIVersion: "v1",
-				Name:       addons.Name,
-				Namespace:  s.cluster.Namespace,
-				Data:       addons.Data,
-			}
-
-			_, err := controllerutil.CreateOrUpdate(ctx, s.client, &clusterAddons, func() error {
-				return controllerutil.SetOwnerReference(s.cluster, &clusterAddons, s.client.Scheme())
-			})
-			if err != nil {
-				return nil, nil, err
-			}
 		}
 
 		name := "addon-" + addon.SecretRef

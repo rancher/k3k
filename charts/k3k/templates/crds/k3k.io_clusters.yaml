@@ -63,6 +63,7 @@ spec:
                   properties:
                     secretNamespace:
                       description: SecretNamespace is the namespace of the Secret.
+                        It must be empty or the namespace of the Cluster.
                       type: string
                     secretRef:
                       description: SecretRef is the name of the Secret.
@@ -3731,7 +3732,7 @@ spec:
               tokenSecretRef:
                 description: |-
                   TokenSecretRef is a Secret reference containing the token used by worker nodes to join the cluster.
-                  The Secret must have a "token" field in its data.
+                  The Secret must have a "token" field in its data, and be in the same namespace as the Cluster.
                 properties:
                   name:
                     description: name is unique within a namespace to reference a

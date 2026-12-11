@@ -24,10 +24,10 @@ func (c *Reconciler) token(ctx context.Context, cluster *v1beta1.Cluster) (strin
 	if cluster.Spec.TokenSecretRef == nil {
 		return c.ensureTokenSecret(ctx, cluster)
 	}
-	// get token data from secretRef
+	// the token Secret is always read from the Cluster namespace
 	nn := types.NamespacedName{
 		Name:      cluster.Spec.TokenSecretRef.Name,
-		Namespace: cluster.Spec.TokenSecretRef.Namespace,
+		Namespace: cluster.Namespace,
 	}
 
 	var tokenSecret corev1.Secret

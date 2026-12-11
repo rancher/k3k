@@ -77,7 +77,7 @@ func run(cmd *cobra.Command, args []string) error {
 
 	podIP := os.Getenv("POD_IP")
 
-	if err := k.registerNode(k.agentIP, podIP, cfg); err != nil {
+	if err := k.registerNode(ctx, k.agentIP, podIP, cfg); err != nil {
 		return fmt.Errorf("failed to register new node: %w", err)
 	}
 

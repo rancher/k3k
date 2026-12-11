@@ -36,7 +36,7 @@ _Appears In:_
 [cols="25a,55a,10a,10a", options="header"]
 |===
 | Field | Description | Default | Validation
-| *`secretNamespace`* __string__ | SecretNamespace is the namespace of the Secret. + |  | 
+| *`secretNamespace`* __string__ | SecretNamespace is the namespace of the Secret. It must be empty or the namespace of the Cluster. + |  | 
 | *`secretRef`* __string__ | SecretRef is the name of the Secret. + |  | 
 |===
 
@@ -206,7 +206,7 @@ In "shared" mode, this also applies to workloads. + |  |
 | *`priorityClass`* __string__ | PriorityClass specifies the priorityClassName for server/agent pods. +
 In "shared" mode, this also applies to workloads. + |  | 
 | *`tokenSecretRef`* __link:https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#secretreference-v1-core[$$SecretReference$$]__ | TokenSecretRef is a Secret reference containing the token used by worker nodes to join the cluster. +
-The Secret must have a "token" field in its data. + |  | 
+The Secret must have a "token" field in its data, and be in the same namespace as the Cluster. + |  | 
 | *`tlsSANs`* __string array__ | TLSSANs specifies subject alternative names for the K3s server certificate. + |  | 
 | *`serverArgs`* __string array__ | ServerArgs specifies ordered key-value pairs for K3s server pods. +
 Example: ["--tls-san=example.com"] + |  | 

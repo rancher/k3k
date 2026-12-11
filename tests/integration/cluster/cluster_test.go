@@ -420,7 +420,7 @@ var _ = Describe("Cluster Controller", Label("controller"), Label("Cluster"), fu
 						WithPolling(time.Second).
 						Should(Succeed())
 
-					Expect(ingress.Spec.IngressClassName).To(Equal(ptr.To("nginx")))
+					Expect(ingress.Spec.IngressClassName).To(Equal(new("nginx")))
 					Expect(ingress.Annotations).To(HaveKeyWithValue("nginx.ingress.kubernetes.io/ssl-passthrough", "true"))
 
 					Expect(ingress.Spec.Rules).To(HaveLen(1))
@@ -450,6 +450,62 @@ var _ = Describe("Cluster Controller", Label("controller"), Label("Cluster"), fu
 					err := k8sClient.Create(ctx, cluster)
 					Expect(err).To(HaveOccurred())
 				})
+			})
+			When("referencing a Secret in another namespace", func() {
+				DescribeTable("will not be provisioned and will not read the Secret",
+					func(setRef func(spec *v1beta1.ClusterSpec, secretNamespace string), wantMessage string) {
+						otherNamespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "ns-"}}
+						Expect(k8sClient.Create(ctx, otherNamespace)).To(Succeed())
+
+						otherSecret := &corev1.Secret{
+							ObjectMeta: metav1.ObjectMeta{Name: "other-secret", Namespace: otherNamespace.Name},
+							Data:       map[string][]byte{"token": []byte("other-namespace-value")},
+						}
+						Expect(k8sClient.Create(ctx, otherSecret)).To(Succeed())
+
+						cluster := &v1beta1.Cluster{
+							ObjectMeta: metav1.ObjectMeta{
+								GenerateName: "cluster-",
+								Namespace:    namespace,
+							},
+						}
+						setRef(&cluster.Spec, otherNamespace.Name)
+
+						Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+
+						Eventually(func(g Gomega) {
+							err := k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster)
+							g.Expect(err).To(Not(HaveOccurred()))
+
+							g.Expect(cluster.Status.Phase).To(Equal(v1beta1.ClusterPending))
+
+							readyCondition := meta.FindStatusCondition(cluster.Status.Conditions, "Ready")
+							g.Expect(readyCondition).To(Not(BeNil()))
+							g.Expect(readyCondition.Status).To(Equal(metav1.ConditionFalse))
+							g.Expect(readyCondition.Reason).To(Equal("ValidationFailed"))
+							g.Expect(readyCondition.Message).To(ContainSubstring(wantMessage))
+						}).
+							WithTimeout(time.Second * 30).
+							WithPolling(time.Second).
+							Should(Succeed())
+
+						// the Secret value must not be copied into the Cluster namespace
+						var secrets corev1.SecretList
+						Expect(k8sClient.List(ctx, &secrets, client.InNamespace(namespace))).To(Succeed())
+
+						for _, secret := range secrets.Items {
+							for _, value := range secret.Data {
+								Expect(string(value)).To(Not(ContainSubstring("other-namespace-value")))
+							}
+						}
+					},
+					Entry("tokenSecretRef", func(spec *v1beta1.ClusterSpec, secretNamespace string) {
+						spec.TokenSecretRef = &corev1.SecretReference{Name: "other-secret", Namespace: secretNamespace}
+					}, "spec.tokenSecretRef.namespace"),
+					Entry("addons", func(spec *v1beta1.ClusterSpec, secretNamespace string) {
+						spec.Addons = []v1beta1.Addon{{SecretRef: "other-secret", SecretNamespace: secretNamespace}}
+					}, "spec.addons"),
+				)
 			})
 			When("adding addons to the cluster", func() {
 				It("will create a statefulset with the correct addon volumes and volume mounts", func() {

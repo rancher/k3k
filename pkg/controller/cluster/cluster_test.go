@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
@@ -19,6 +20,8 @@ func Test_validate(t *testing.T) {
 		tlsSANs     []string
 		expose      *v1beta1.ExposeConfig
 		policy      *v1beta1.VirtualClusterPolicy
+		tokenRef    *corev1.SecretReference
+		addons      []v1beta1.Addon
 		wantErr     string
 	}{
 		{
@@ -77,6 +80,28 @@ func Test_validate(t *testing.T) {
 			tlsSANs: []string{"10.0.0.5"},
 			expose:  &v1beta1.ExposeConfig{LoadBalancer: &v1beta1.LoadBalancerConfig{}},
 		},
+		{
+			name:     "tokenSecretRef without a namespace",
+			tokenRef: &corev1.SecretReference{Name: "token"},
+		},
+		{
+			name:     "tokenSecretRef in the cluster namespace",
+			tokenRef: &corev1.SecretReference{Name: "token", Namespace: "test-namespace"},
+		},
+		{
+			name:     "tokenSecretRef in another namespace",
+			tokenRef: &corev1.SecretReference{Name: "token", Namespace: "other-namespace"},
+			wantErr:  "spec.tokenSecretRef.namespace",
+		},
+		{
+			name:   "addons in the cluster namespace",
+			addons: []v1beta1.Addon{{SecretRef: "addon-a"}, {SecretRef: "addon-b", SecretNamespace: "test-namespace"}},
+		},
+		{
+			name:    "addon in another namespace",
+			addons:  []v1beta1.Addon{{SecretRef: "addon-a"}, {SecretRef: "addon-b", SecretNamespace: "other-namespace"}},
+			wantErr: `spec.addons secretNamespace of "addon-b"`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -94,9 +119,11 @@ func Test_validate(t *testing.T) {
 			cluster := &v1beta1.Cluster{
 				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: "test-namespace"},
 				Spec: v1beta1.ClusterSpec{
-					Mode:    mode,
-					TLSSANs: tt.tlsSANs,
-					Expose:  tt.expose,
+					Mode:           mode,
+					TLSSANs:        tt.tlsSANs,
+					Expose:         tt.expose,
+					TokenSecretRef: tt.tokenRef,
+					Addons:         tt.addons,
 				},
 			}
 

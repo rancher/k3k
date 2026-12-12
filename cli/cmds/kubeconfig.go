@@ -24,8 +24,7 @@ import (
 
 // GenerateKubeconfigConfig holds the flags of the "kubeconfig generate" command.
 type GenerateKubeconfigConfig struct {
-	kubeconfigOutFlags
-
+	out                  string
 	name                 string
 	cn                   string
 	org                  []string
@@ -64,7 +63,7 @@ func NewKubeconfigGenerateCmd(appCtx *AppContext) *cobra.Command {
 
 	CobraFlagNamespace(appCtx, cmd, completeClusterNamespaces)
 
-	CobraFlagKubeconfigOut(cmd, &cfg.kubeconfigOutFlags)
+	CobraFlagKubeconfigOut(cmd, &cfg.out)
 
 	generateKubeconfigFlags(cmd, cfg)
 
@@ -77,15 +76,6 @@ func generateKubeconfigFlags(cmd *cobra.Command, cfg *GenerateKubeconfigConfig) 
 	if err := cmd.Flags().MarkDeprecated("name", "it will be removed in a future release, use the NAME argument instead"); err != nil {
 		logrus.Fatal(err)
 	}
-
-	cmd.Flags().StringVar(&cfg.configName, "config-name", "", "the name of the generated kubeconfig file")
-
-	if err := cmd.Flags().MarkDeprecated("config-name", "use --out instead"); err != nil {
-		logrus.Fatal(err)
-	}
-
-	cmd.MarkFlagsMutuallyExclusive("config-name", "out")
-	cmd.MarkFlagsMutuallyExclusive("config-name", "no-out")
 
 	cmd.Flags().StringVar(&cfg.cn, "cn", controller.AdminCommonName, "Common name (CN) of the generated certificates for the kubeconfig")
 	cmd.Flags().StringSliceVar(&cfg.org, "org", nil, "Organization name (ORG) of the generated certificates for the kubeconfig")
@@ -170,7 +160,7 @@ func generate(appCtx *AppContext, cfg *GenerateKubeconfigConfig) func(cmd *cobra
 
 		serverURL := kubeconfig.ServerURL(kubeConfig)
 
-		if err := writeKubeconfig(appCtx, &cluster, kubeConfig, cfg.standalonePath(&cluster)); err != nil {
+		if err := writeKubeconfig(appCtx, &cluster, kubeConfig, cfg.out); err != nil {
 			return err
 		}
 

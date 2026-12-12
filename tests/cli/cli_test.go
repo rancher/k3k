@@ -26,10 +26,6 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// deprecationWarning is the warning printed when a standalone kubeconfig is written to the
-// current directory without being asked for.
-const deprecationWarning = "Writing a kubeconfig to the current directory is deprecated"
-
 func K3kcli(args ...string) (string, string, error) {
 	return runCmd("k3kcli", args...)
 }
@@ -142,20 +138,8 @@ var _ = When("using the k3kcli", Label("cli"), func() {
 			Expect(err).To(Not(HaveOccurred()), string(stderr))
 			Expect(stderr).To(ContainSubstring("You can start using the cluster"))
 			Expect(stderr).To(ContainSubstring("kubectl config use-context %s", contextName))
-			Expect(stderr).To(ContainSubstring(deprecationWarning))
 
-			By("Connecting to the cluster with the generated kubeconfig")
-
-			cwd, err := os.Getwd()
-			Expect(err).To(Not(HaveOccurred()))
-
-			kubeconfig := filepath.Join(cwd, fmt.Sprintf("%s-%s-kubeconfig.yaml", clusterNamespace, clusterName))
-
-			DeferCleanup(func() {
-				_ = os.Remove(kubeconfig)
-			})
-
-			checkCluster(kubeconfig)
+			Expect(fmt.Sprintf("%s-%s-kubeconfig.yaml", clusterNamespace, clusterName)).NotTo(BeAnExistingFile())
 
 			By("Connecting to the cluster with the context added to the kubeconfig")
 
@@ -585,18 +569,11 @@ var _ = When("using the k3kcli", Label("cli"), func() {
 				fwk3k.DeleteNamespaces(k8s, clusterNamespace)
 			})
 
-			cwd, err := os.Getwd()
-			Expect(err).To(Not(HaveOccurred()))
-
-			kubeconfig := filepath.Join(cwd, fmt.Sprintf("%s-%s-kubeconfig.yaml", clusterNamespace, clusterName))
-
-			DeferCleanup(func() {
-				_ = os.Remove(kubeconfig)
-			})
+			kubeconfig := filepath.Join(GinkgoT().TempDir(), "standalone.yaml")
 
 			By("Creating the cluster")
 
-			_, stderr, err = K3kcli("cluster", "create", "--namespace", clusterNamespace, clusterName)
+			_, stderr, err = K3kcli("cluster", "create", "--out", kubeconfig, "--namespace", clusterNamespace, clusterName)
 			Expect(err).To(Not(HaveOccurred()), string(stderr))
 			Expect(stderr).To(ContainSubstring("You can start using the cluster"))
 
@@ -610,9 +587,7 @@ var _ = When("using the k3kcli", Label("cli"), func() {
 			Expect(err).To(Not(HaveOccurred()), string(stderr))
 			Expect(stderr).To(ContainSubstring("You can start using the cluster"))
 
-			By("Connecting with the kubeconfig written by kubeconfig generate")
-
-			checkCluster(kubeconfig)
+			Expect(fmt.Sprintf("%s-%s-kubeconfig.yaml", clusterNamespace, clusterName)).NotTo(BeAnExistingFile())
 
 			By("Connecting with the context added by kubeconfig generate")
 
@@ -652,7 +627,7 @@ var _ = When("using the k3kcli", Label("cli"), func() {
 
 			_, stderr, err = K3kcli("cluster", "create", "--no-out", "--namespace", clusterNamespace, clusterName)
 			Expect(err).To(Not(HaveOccurred()), string(stderr))
-			Expect(stderr).To(Not(ContainSubstring(deprecationWarning)))
+			Expect(stderr).To(ContainSubstring("Flag --no-out has been deprecated"))
 			Expect(legacyPath).To(Not(BeAnExistingFile()))
 
 			By("Connecting with the context, which is added even without a standalone kubeconfig")
@@ -667,7 +642,6 @@ var _ = When("using the k3kcli", Label("cli"), func() {
 
 			_, stderr, err = K3kcli("kubeconfig", "generate", "--out", outPath, "--namespace", clusterNamespace, "--name", clusterName)
 			Expect(err).To(Not(HaveOccurred()), string(stderr))
-			Expect(stderr).To(Not(ContainSubstring(deprecationWarning)))
 			Expect(legacyPath).To(Not(BeAnExistingFile()))
 
 			checkCluster(outPath)

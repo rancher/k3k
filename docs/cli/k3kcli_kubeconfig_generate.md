@@ -21,7 +21,6 @@ k3kcli kubeconfig generate [command options] NAME
   -h, --help                       help for generate
       --kubeconfig-server string   override the kubeconfig server host
   -n, --namespace string           namespace of the k3k cluster
-      --no-out                     do not write a standalone kubeconfig file
       --org strings                Organization name (ORG) of the generated certificates for the kubeconfig
       --out string                 also write a standalone kubeconfig of the cluster to this path
 ```

@@ -38,10 +38,10 @@ func (s *Server) restorePodSpec(ctx context.Context, image, name string, snapsho
 	if serverIndex == 0 {
 		podSpec.Containers[0].Env = append(podSpec.Containers[0].Env, s.cluster.Spec.ServerEnvs...)
 		podSpec.Containers[0].Env = append(podSpec.Containers[0].Env, corev1.EnvVar{Name: "SNAPSHOT_PATH", Value: path})
+	}
 
-		for _, imagePullSecret := range s.imagePullSecrets {
-			podSpec.ImagePullSecrets = append(podSpec.ImagePullSecrets, corev1.LocalObjectReference{Name: imagePullSecret})
-		}
+	for _, imagePullSecret := range s.imagePullSecrets {
+		podSpec.ImagePullSecrets = append(podSpec.ImagePullSecrets, corev1.LocalObjectReference{Name: imagePullSecret})
 	}
 
 	return podSpec

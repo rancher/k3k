@@ -59,5 +59,19 @@ func (c *Context) deleteHostCopy(ctx context.Context, virtual, synced client.Obj
 		return err
 	}
 
-	return client.IgnoreNotFound(c.HostClient.Delete(ctx, current))
+	return deleteChecked(ctx, c.HostClient, current)
+}
+
+// deleteChecked deletes an object that was read before, but only if it is still the same object: if it was
+// deleted and created again in the meantime, the new one was not checked and the delete fails with a conflict,
+// so that it is retried.
+func deleteChecked(ctx context.Context, c client.Client, object client.Object) error {
+	var options []client.DeleteOption
+
+	// the UID is always set by the API server, but not by the fake clients of the tests
+	if uid := object.GetUID(); uid != "" {
+		options = append(options, client.Preconditions{UID: &uid})
+	}
+
+	return client.IgnoreNotFound(c.Delete(ctx, object, options...))
 }

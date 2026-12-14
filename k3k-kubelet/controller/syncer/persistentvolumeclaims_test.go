@@ -1,13 +1,16 @@
 package syncer
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	corev1 "k8s.io/api/core/v1"
@@ -64,14 +67,24 @@ func TestPVCReconcilerDeletionKeepsPVsItDidNotCreate(t *testing.T) {
 	)
 
 	tests := []struct {
-		name        string
-		hostPVC     string
-		pvLabels    map[string]string
+		name string
+		// hostPVC is the state of the host copy of the PVC
+		hostPVC string
+		// recordedPV is the UID of the PV that is recorded on the host PVC, nil if there is no record
+		recordedPV *string
+		pvLabels   map[string]string
+		pvUID      types.UID
+
 		wantPV      bool
 		wantHostPVC bool
 	}{
-		{name: "PV created by the syncer is deleted", hostPVC: syncedHostPVC, pvLabels: map[string]string{pseudoPVLabel: "true"}, wantPV: false, wantHostPVC: false},
-		{name: "PV created by the user is kept", hostPVC: syncedHostPVC, pvLabels: nil, wantPV: true, wantHostPVC: false},
+		// the host PVCs of the older versions have no record of the PV, the label is all there is
+		{name: "PV with the label is deleted if there is no record", hostPVC: syncedHostPVC, pvLabels: map[string]string{pseudoPVLabel: "true"}, wantPV: false, wantHostPVC: false},
+		{name: "PV without the label is kept if there is no record", hostPVC: syncedHostPVC, pvLabels: nil, wantPV: true, wantHostPVC: false},
+		{name: "PV recorded on the host PVC is deleted", hostPVC: syncedHostPVC, recordedPV: new("pv-uid"), pvLabels: map[string]string{pseudoPVLabel: "true"}, pvUID: "pv-uid", wantPV: false, wantHostPVC: false},
+		// the label is writable by the users of the virtual cluster: only the PV that the syncer recorded is its own
+		{name: "PV with the label but another UID than the recorded one is kept", hostPVC: syncedHostPVC, recordedPV: new("pv-uid"), pvLabels: map[string]string{pseudoPVLabel: "true"}, pvUID: "other-uid", wantPV: true, wantHostPVC: false},
+		{name: "PV that already existed when the PVC was synced is kept", hostPVC: syncedHostPVC, recordedPV: new(""), pvLabels: map[string]string{pseudoPVLabel: "true"}, pvUID: "user-uid", wantPV: true, wantHostPVC: false},
 		// the finalizer and the label are writable by the users of the virtual cluster, so they can't prove that the
 		// PVC was synced and that the PV is ours: the host PVC, which they can't write, does
 		{name: "PV with the label is kept if the PVC was never synced", hostPVC: noHostPVC, pvLabels: map[string]string{pseudoPVLabel: "true"}, wantPV: true},
@@ -86,7 +99,7 @@ func TestPVCReconcilerDeletionKeepsPVsItDidNotCreate(t *testing.T) {
 				DeletionTimestamp: &now,
 				Finalizers:        []string{pvcFinalizerName},
 			}}
-			virtPV := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "data", Labels: tt.pvLabels}}
+			virtPV := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "data", Labels: tt.pvLabels, UID: tt.pvUID}}
 
 			reconciler := newPVCReconciler(t, newTestCluster(), virtPVC, virtPV)
 
@@ -94,6 +107,10 @@ func TestPVCReconcilerDeletionKeepsPVsItDidNotCreate(t *testing.T) {
 
 			switch tt.hostPVC {
 			case syncedHostPVC:
+				if tt.recordedPV != nil {
+					hostPVC.Annotations[syncedPVUIDAnnotation] = *tt.recordedPV
+				}
+
 				require.NoError(t, reconciler.HostClient.Create(t.Context(), hostPVC))
 			case unrelatedHostPVC:
 				unrelated := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: hostPVC.Name, Namespace: hostPVC.Namespace}}
@@ -112,6 +129,45 @@ func TestPVCReconcilerDeletionKeepsPVsItDidNotCreate(t *testing.T) {
 				err = reconciler.HostClient.Get(t.Context(), client.ObjectKeyFromObject(hostPVC), &corev1.PersistentVolumeClaim{})
 				assert.Equal(t, tt.wantHostPVC, err == nil, "unexpected state of the host PVC, got: %v", err)
 			}
+		})
+	}
+}
+
+func TestPVCReconcilerRecordsThePVItCreatedOnTheHostPVC(t *testing.T) {
+	tests := []struct {
+		name       string
+		existingPV *corev1.PersistentVolume
+		// wantRecord is the UID of the PV recorded on the host PVC, empty if the PV was not created by the syncer
+		wantRecord string
+	}{
+		{name: "PV created by the syncer is recorded", wantRecord: "created-pv-uid"},
+		{
+			name:       "PV that already existed is recorded as not created by the syncer",
+			existingPV: &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "data", UID: "user-uid", Labels: map[string]string{pseudoPVLabel: "true"}}},
+			wantRecord: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			virtPVC := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "data", Namespace: virtualNamespace}}
+			objects := []client.Object{virtPVC}
+
+			if tt.existingPV != nil {
+				objects = append(objects, tt.existingPV)
+			}
+
+			reconciler := newPVCReconcilerAssigningPVUIDs(t, "created-pv-uid", objects...)
+
+			_, err := reconciler.Reconcile(t.Context(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(virtPVC)})
+			require.NoError(t, err)
+
+			var hostPVC corev1.PersistentVolumeClaim
+			require.NoError(t, reconciler.HostClient.Get(t.Context(), client.ObjectKeyFromObject(reconciler.pvc(virtPVC)), &hostPVC))
+
+			record, recorded := hostPVC.Annotations[syncedPVUIDAnnotation]
+			assert.True(t, recorded, "the host PVC has no record of the PV")
+			assert.Equal(t, tt.wantRecord, record)
 		})
 	}
 }
@@ -135,4 +191,29 @@ func newPVCReconciler(t *testing.T, cluster *v1beta1.Cluster, virtualObjects ...
 			ClusterNamespace: testClusterNamespace,
 		},
 	}
+}
+
+// newPVCReconcilerAssigningPVUIDs is a PVC reconciler whose virtual client gives a UID to the PVs it creates,
+// as the API server does.
+func newPVCReconcilerAssigningPVUIDs(t *testing.T, uid types.UID, virtualObjects ...client.Object) *PVCReconciler {
+	t.Helper()
+
+	reconciler := newPVCReconciler(t, newTestCluster())
+
+	reconciler.VirtualClient = fake.NewClientBuilder().
+		WithScheme(reconciler.VirtualClient.Scheme()).
+		WithObjects(virtualObjects...).
+		WithStatusSubresource(&corev1.PersistentVolume{}, &corev1.PersistentVolumeClaim{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, isPV := obj.(*corev1.PersistentVolume); isPV {
+					obj.SetUID(uid)
+				}
+
+				return c.Create(ctx, obj, opts...)
+			},
+		}).
+		Build()
+
+	return reconciler
 }

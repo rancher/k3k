@@ -537,6 +537,127 @@ var _ = When("a shared mode cluster is created", Ordered, Label(syncTestsLabel),
 			})
 		}
 
+		// syncedPVC syncs a PVC to the host, and waits until the syncer bound it to its PV
+		syncedPVC := func(name string) (*corev1.PersistentVolumeClaim, types.NamespacedName) {
+			GinkgoHelper()
+
+			ctx := GinkgoT().Context()
+
+			updateSync(func(sync *v1beta1.SyncConfig) {
+				sync.PersistentVolumeClaims = v1beta1.PersistentVolumeClaimSyncConfig{
+					Enabled:       true,
+					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"sync": "yes"}},
+				}
+			})
+
+			storageClassName := ""
+			virtualPVC := &corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: map[string]string{"sync": "yes"}},
+				Spec: corev1.PersistentVolumeClaimSpec{
+					AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					StorageClassName: &storageClassName,
+					Resources: corev1.VolumeResourceRequirements{
+						Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+					},
+				},
+			}
+
+			virtualPVC, err := virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Create(ctx, virtualPVC, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			hostName := translate.NewHostTranslator(virtualCluster.Cluster).NamespacedName(virtualPVC)
+
+			By("waiting for the PVC to be synced to the host and bound")
+			Eventually(func(g Gomega) {
+				_, err := k8s.CoreV1().PersistentVolumeClaims(hostName.Namespace).Get(ctx, hostName.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+
+				pvc, err := virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Get(ctx, name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+				g.Expect(pvc.Status.Phase).To(Equal(corev1.ClaimBound))
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			return virtualPVC, hostName
+		}
+
+		deleteAndWaitForPVC := func(name string) {
+			GinkgoHelper()
+
+			ctx := GinkgoT().Context()
+
+			err := virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Delete(ctx, name, metav1.DeleteOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			Eventually(func(g Gomega) {
+				_, err := virtualCluster.Client.CoreV1().PersistentVolumeClaims("default").Get(ctx, name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+		}
+
+		It("deletes the PV and the host copy of a synced PVC", func() {
+			ctx := GinkgoT().Context()
+
+			_, hostName := syncedPVC("test-synced-pvc")
+
+			By("checking that the syncer created a PV for it")
+
+			_, err := virtualCluster.Client.CoreV1().PersistentVolumes().Get(ctx, "test-synced-pvc", metav1.GetOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			deleteAndWaitForPVC("test-synced-pvc")
+
+			Eventually(func(g Gomega) {
+				_, err := virtualCluster.Client.CoreV1().PersistentVolumes().Get(ctx, "test-synced-pvc", metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+
+				_, err = k8s.CoreV1().PersistentVolumeClaims(hostName.Namespace).Get(ctx, hostName.Name, metav1.GetOptions{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}).
+				WithTimeout(time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+		})
+
+		It("keeps the PV of the users that existed when its PVC was synced, even with the label of the syncer", func() {
+			ctx := GinkgoT().Context()
+
+			// the syncer uses a PV with the name of the PVC if there is one, but it didn't create it: the label is
+			// writable by the users of the virtual cluster, so the syncer can't tell it apart from its own PVs
+			userPV := &corev1.PersistentVolume{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-adopted-pv", Labels: map[string]string{"pod.k3k.io/pseudoPV": "true"}},
+				Spec: corev1.PersistentVolumeSpec{
+					Capacity:         corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+					AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					StorageClassName: "",
+					PersistentVolumeSource: corev1.PersistentVolumeSource{
+						HostPath: &corev1.HostPathVolumeSource{Path: "/tmp/test-adopted-pv"},
+					},
+				},
+			}
+
+			_, err := virtualCluster.Client.CoreV1().PersistentVolumes().Create(ctx, userPV, metav1.CreateOptions{})
+			Expect(err).To(Not(HaveOccurred()))
+
+			syncedPVC(userPV.Name)
+			deleteAndWaitForPVC(userPV.Name)
+
+			By("checking that the PV is kept")
+			Consistently(func(g Gomega) {
+				pv, err := virtualCluster.Client.CoreV1().PersistentVolumes().Get(ctx, userPV.Name, metav1.GetOptions{})
+				g.Expect(err).To(Not(HaveOccurred()))
+				g.Expect(pv.DeletionTimestamp.IsZero()).To(BeTrue())
+			}).
+				WithTimeout(time.Second * 15).
+				WithPolling(time.Second).
+				Should(Succeed())
+		})
+
 		for _, tc := range []struct {
 			name       string
 			secretName string

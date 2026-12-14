@@ -96,14 +96,22 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 
 	// handle deletion
 	if !virtPVC.DeletionTimestamp.IsZero() {
-		// deleting the synced pvc if exists
-		if err := r.HostClient.Delete(ctx, syncedPVC); err != nil && !apierrors.IsNotFound(err) {
+		// the synced PVC is the proof that the PVC was synced, and so that the virtual PV with the same name
+		// is the one made for it: the finalizer and the label are writable by the users of the virtual cluster
+		hostPVC, err := r.syncedHostCopy(ctx, &virtPVC, syncedPVC)
+		if err != nil {
 			return reconcile.Result{}, err
 		}
 
-		// delete the synced virtual PV
-		if err := r.VirtualClient.Delete(ctx, newPersistentVolume(&virtPVC)); err != nil && !apierrors.IsNotFound(err) {
-			return reconcile.Result{}, err
+		if hostPVC != nil {
+			// delete the PV first: if deleting the PVC fails, the PV is deleted at the next try
+			if err := r.deleteSyncedVirtualPV(ctx, &virtPVC); err != nil {
+				return reconcile.Result{}, err
+			}
+
+			if err := r.HostClient.Delete(ctx, hostPVC); err != nil && !apierrors.IsNotFound(err) {
+				return reconcile.Result{}, err
+			}
 		}
 
 		// remove the finalizer after cleaning up the synced pvc
@@ -146,6 +154,22 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 	// Creating a virtual PV to bound the existing PVC in the virtual cluster - needed for scheduling of
 	// the consumer pods
 	return reconcile.Result{}, r.createVirtualPersistentVolume(ctx, virtPVC)
+}
+
+// deleteSyncedVirtualPV deletes the virtual PV that the syncer created for the PVC, if it exists. The PV
+// with the same name could also belong to the users of the virtual cluster, and is kept in that case.
+func (r *PVCReconciler) deleteSyncedVirtualPV(ctx context.Context, pvc *corev1.PersistentVolumeClaim) error {
+	var pv corev1.PersistentVolume
+
+	if err := r.VirtualClient.Get(ctx, types.NamespacedName{Name: pvc.Name}, &pv); err != nil {
+		return ctrlruntimeclient.IgnoreNotFound(err)
+	}
+
+	if pv.Labels[pseudoPVLabel] != "true" {
+		return nil
+	}
+
+	return ctrlruntimeclient.IgnoreNotFound(r.VirtualClient.Delete(ctx, &pv))
 }
 
 func (r *PVCReconciler) pvc(obj *corev1.PersistentVolumeClaim) *corev1.PersistentVolumeClaim {

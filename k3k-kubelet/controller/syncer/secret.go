@@ -94,7 +94,7 @@ func (s *SecretSyncer) Reconcile(ctx context.Context, req reconcile.Request) (re
 	// handle deletion
 	if !virtualSecret.DeletionTimestamp.IsZero() {
 		// deleting the synced secret if exist
-		if err := s.HostClient.Delete(ctx, syncedSecret); err != nil && !apierrors.IsNotFound(err) {
+		if err := s.deleteHostCopy(ctx, &virtualSecret, syncedSecret); err != nil {
 			return reconcile.Result{}, err
 		}
 

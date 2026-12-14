@@ -12,6 +12,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
@@ -278,4 +279,33 @@ func Test_lookupServiceCIDR(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func Test_selectHostStorageClasses(t *testing.T) {
+	now := metav1.Now()
+
+	storageClass := func(name string, labels map[string]string, deleted bool) storagev1.StorageClass {
+		sc := storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
+		if deleted {
+			sc.DeletionTimestamp = &now
+		}
+
+		return sc
+	}
+
+	syncConfig := v1beta1.StorageClassSyncConfig{
+		Enabled:       true,
+		LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}},
+	}
+
+	got := selectHostStorageClasses(t.Context(), []storagev1.StorageClass{
+		storageClass("matching", map[string]string{"app": "web"}, false),
+		storageClass("not-matching", map[string]string{"app": "db"}, false),
+		storageClass("terminating-not-matching", map[string]string{"app": "db"}, true),
+		storageClass("terminating-matching", map[string]string{"app": "web"}, true),
+		storageClass("sync-disabled", map[string]string{"app": "web", SyncEnabledLabelKey: "false"}, false),
+	}, syncConfig)
+
+	assert.Len(t, got, 1)
+	assert.Contains(t, got, "matching")
 }

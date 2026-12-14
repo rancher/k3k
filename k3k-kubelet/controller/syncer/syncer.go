@@ -4,7 +4,13 @@
 package syncer
 
 import (
+	"context"
+	"fmt"
+	"reflect"
+
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/rancher/k3k/k3k-kubelet/translate"
 )
@@ -17,4 +23,41 @@ type Context struct {
 	VirtualClient    client.Client
 	HostClient       client.Client
 	Translator       translate.ToHostTranslator
+}
+
+// syncedHostCopy returns the host copy of a virtual object, the synced object being the translation of
+// the virtual one that gives the name of the copy. It returns nil if there is no copy, or if the host object
+// with that name was not synced from the virtual one.
+//
+// The finalizers and the labels of the virtual object can be written by its users, so they can't tell if
+// it was ever synced, and the host object with that name could be an unrelated one. The markers added to
+// the host objects when syncing them can't be written by the users of the virtual cluster.
+func (c *Context) syncedHostCopy(ctx context.Context, virtual, synced client.Object) (client.Object, error) {
+	current, ok := reflect.New(reflect.TypeOf(synced).Elem()).Interface().(client.Object)
+	if !ok {
+		return nil, fmt.Errorf("unsupported host object type %T", synced)
+	}
+
+	if err := c.HostClient.Get(ctx, client.ObjectKeyFromObject(synced), current); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+
+	if !c.Translator.IsSyncedFrom(current, virtual) {
+		ctrl.LoggerFrom(ctx).Info("ignoring the host object, it was not synced from the virtual one",
+			"kind", fmt.Sprintf("%T", current), "name", current.GetName(), "namespace", current.GetNamespace())
+
+		return nil, nil
+	}
+
+	return current, nil
+}
+
+// deleteHostCopy deletes the host copy of a virtual object, if there is one. See syncedHostCopy.
+func (c *Context) deleteHostCopy(ctx context.Context, virtual, synced client.Object) error {
+	current, err := c.syncedHostCopy(ctx, virtual, synced)
+	if err != nil || current == nil {
+		return err
+	}
+
+	return client.IgnoreNotFound(c.HostClient.Delete(ctx, current))
 }

@@ -1,6 +1,8 @@
 package cmds
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -270,6 +273,55 @@ func TestDeleteClusterKeepData(t *testing.T) {
 			// unrelated PVCs are left untouched
 			require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: cluster.Namespace, Name: "other"}, &pvc))
 			assert.Len(t, pvc.OwnerReferences, 1)
+		})
+	}
+}
+
+func TestDeleteClusterReturnsPVCErrors(t *testing.T) {
+	scheme := newTestScheme(t)
+	sentinel := errors.New("boom")
+
+	tests := []struct {
+		name     string
+		keepData bool
+		funcs    interceptor.Funcs
+	}{
+		{
+			name: "DeleteAllOf fails",
+			funcs: interceptor.Funcs{
+				DeleteAllOf: func(context.Context, client.WithWatch, client.Object, ...client.DeleteAllOfOption) error {
+					return sentinel
+				},
+			},
+		},
+		{
+			name:     "keepData and listing PVCs fails",
+			keepData: true,
+			funcs: interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, ok := list.(*corev1.PersistentVolumeClaimList); ok {
+						return sentinel
+					}
+
+					return c.List(ctx, list, opts...)
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			keepData = tt.keepData
+
+			t.Cleanup(func() { keepData = false })
+
+			cluster := &v1beta1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "kd", Namespace: "k3k-kd"}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster.DeepCopy()).WithInterceptorFuncs(tt.funcs).Build()
+
+			err := deleteCluster(t.Context(), c, cluster.DeepCopy())
+
+			require.ErrorIs(t, err, sentinel)
+			require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(cluster), &v1beta1.Cluster{}), "cluster must not be deleted")
 		})
 	}
 }

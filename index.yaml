@@ -42,6 +42,16 @@ entries:
     - https://github.com/rancher/k3k/releases/download/chart-1.3.0-rc1/k3k-1.3.0-rc1.tgz
     version: 1.3.0-rc1
   - apiVersion: v2
+    appVersion: v1.2.2
+    created: "2026-12-17T18:31:15.448851577Z"
+    description: A Helm chart for K3K
+    digest: 8c976369255b542e49e4101e5702b1e7ba3e4d566c9143a65a710acbf91c9b93
+    name: k3k
+    type: application
+    urls:
+    - https://github.com/rancher/k3k/releases/download/chart-1.2.2/k3k-1.2.2.tgz
+    version: 1.2.2
+  - apiVersion: v2
     appVersion: v1.2.2-rc1
     created: "2026-12-15T12:02:32.864088233Z"
     description: A Helm chart for K3K
@@ -601,4 +611,4 @@ entries:
     urls:
     - https://github.com/rancher/k3k/releases/download/chart-0.1.0-r1/k3k-0.1.0-r1.tgz
     version: 0.1.0-r1
-generated: "2026-12-16T14:25:33.871107631Z"
+generated: "2026-12-17T18:31:15.448962124Z"

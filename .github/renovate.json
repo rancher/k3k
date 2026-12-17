@@ -3,8 +3,8 @@
   "extends": ["github>rancher/renovate-config//default#main"],
   "baseBranchPatterns": [
     "main",
-    "release/v1.2",
-    "release/v1.1"
+    "release/v1.3",
+    "release/v1.2"
   ],
   "prHourlyLimit": 2,
   "packageRules": [
@@ -13,14 +13,14 @@
       "extends": ["github>rancher/renovate-config//rancher-main#main"]
     },
     {
+      "description": "Apply Rancher 2.16 update constraints (Kubernetes 1.37)",
+      "matchBaseBranches": ["release/v1.3"],
+      "extends": ["github>rancher/renovate-config//rancher-2.16#main"]
+    },
+    {
       "description": "Apply Rancher 2.15 update constraints (Kubernetes 1.36)",
       "matchBaseBranches": ["release/v1.2"],
       "extends": ["github>rancher/renovate-config//rancher-2.15#main"]
-    },
-    {
-      "description": "Apply Rancher 2.14 update constraints (Kubernetes 1.35)",
-      "matchBaseBranches": ["release/v1.1"],
-      "extends": ["github>rancher/renovate-config//rancher-2.14#main"]
     }
   ]
 }

@@ -83,7 +83,7 @@ func (r *EndpointSliceReconciler) Reconcile(ctx context.Context, req reconcile.R
 	// handle deletion
 	if !virtEndpointSlice.DeletionTimestamp.IsZero() {
 		// deleting the synced endpointSlice if exists
-		if err := r.HostClient.Delete(ctx, syncedEndpointSlice); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.deleteHostCopy(ctx, &virtEndpointSlice, syncedEndpointSlice); err != nil {
 			return reconcile.Result{}, err
 		}
 
@@ -141,9 +141,14 @@ func (r *EndpointSliceReconciler) filterResources(object ctrlruntimeclient.Objec
 	epSyncConfig := appliedSync.EndpointSlices
 	serviceSyncConfig := appliedSync.Services
 
-	// If syncing for endpointSlices or services is disabled, only process deletions to allow for cleanup.
+	// Always process the deletions to clean up the host copy, even if the endpointSlice no longer passes the
+	// checks below (e.g. its labels were changed since it was synced) or if the syncing was disabled.
+	if object.GetDeletionTimestamp() != nil {
+		return true
+	}
+
 	if !epSyncConfig.Enabled || !serviceSyncConfig.Enabled {
-		return object.GetDeletionTimestamp() != nil
+		return false
 	}
 
 	if object.GetName() == "kubernetes" {

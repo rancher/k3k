@@ -154,3 +154,19 @@ func (t *ToHostTranslator) NamespacedName(obj client.Object) types.NamespacedNam
 		Name:      t.TranslateName(obj.GetNamespace(), obj.GetName()),
 	}
 }
+
+// IsSyncedFrom reports whether the host object is a copy of the virtual object made by this translator,
+// using the label and the annotations that TranslateTo adds. The users of the virtual cluster can't write
+// to the host cluster, so unlike the metadata of the virtual object, these can be trusted.
+func (t *ToHostTranslator) IsSyncedFrom(host, virtual client.Object) bool {
+	annotations := host.GetAnnotations()
+
+	// the name and the namespace may be empty for cluster scoped objects, so check that the annotations are there
+	name, hasName := annotations[ResourceNameAnnotation]
+	namespace, hasNamespace := annotations[ResourceNamespaceAnnotation]
+
+	return hasName && hasNamespace &&
+		host.GetLabels()[ClusterNameLabel] == t.ClusterName &&
+		name == virtual.GetName() &&
+		namespace == virtual.GetNamespace()
+}

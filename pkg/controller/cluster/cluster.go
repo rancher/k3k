@@ -870,6 +870,42 @@ func (c *Reconciler) ensureIngress(ctx context.Context, cluster *v1beta1.Cluster
 	return nil
 }
 
+// selectHostStorageClasses returns the host StorageClasses to sync, by name. It skips the ones being deleted,
+// the ones with the sync disabled, and the ones not matching the selector.
+func selectHostStorageClasses(ctx context.Context, hostStorageClasses []storagev1.StorageClass, syncConfig v1beta1.StorageClassSyncConfig) map[string]storagev1.StorageClass {
+	log := ctrl.LoggerFrom(ctx)
+	selected := make(map[string]storagev1.StorageClass)
+
+	for _, sc := range hostStorageClasses {
+		// FilterResources lets deleting objects through, but a deleting host StorageClass must not be synced
+		if !sc.DeletionTimestamp.IsZero() {
+			log.V(1).Info("storageclass is being deleted", "sc-name", sc.Name)
+			continue
+		}
+
+		syncEnabled, found := sc.Labels[SyncEnabledLabelKey]
+
+		// if sync is disabled -> continue
+		if found && syncEnabled != "true" {
+			log.V(1).Info("sync is disabled", "sc-name", sc.Name)
+			continue
+		}
+
+		// if selector doesn't match -> continue
+		// an empty selector matches everything
+		if !controller.FilterResources(ctx, &sc, syncConfig.Enabled, syncConfig.Selector, syncConfig.LabelSelector) { //nolint:staticcheck
+			log.V(1).Info("selector not matching", "sc-name", sc.Name)
+			continue
+		}
+
+		log.V(1).Info("keeping storageclass", "sc-name", sc.Name)
+
+		selected[sc.Name] = sc
+	}
+
+	return selected
+}
+
 func (c *Reconciler) ensureStorageClasses(ctx context.Context, cluster *v1beta1.Cluster) error {
 	log := ctrl.LoggerFrom(ctx)
 	log.V(1).Info("Ensuring cluster StorageClasses")
@@ -892,29 +928,7 @@ func (c *Reconciler) ensureStorageClasses(ctx context.Context, cluster *v1beta1.
 		return fmt.Errorf("failed listing host storageclasses: %w", err)
 	}
 
-	// filter the StorageClasses disabled for the sync, and the one not matching the selector
-	filteredHostStorageClasses := make(map[string]storagev1.StorageClass)
-
-	for _, sc := range hostStorageClasses.Items {
-		syncEnabled, found := sc.Labels[SyncEnabledLabelKey]
-
-		// if sync is disabled -> continue
-		if found && syncEnabled != "true" {
-			log.V(1).Info("sync is disabled", "sc-name", sc.Name)
-			continue
-		}
-
-		// if selector doesn't match -> continue
-		// an empty selector matches everything
-		if !controller.FilterResources(ctx, &sc, appliedSync.StorageClasses.Enabled, appliedSync.StorageClasses.Selector, appliedSync.StorageClasses.LabelSelector) { //nolint:staticcheck
-			log.V(1).Info("selector not matching", "sc-name", sc.Name)
-			continue
-		}
-
-		log.V(1).Info("keeping storageclass", "sc-name", sc.Name)
-
-		filteredHostStorageClasses[sc.Name] = sc
-	}
+	filteredHostStorageClasses := selectHostStorageClasses(ctx, hostStorageClasses.Items, appliedSync.StorageClasses)
 
 	var virtStorageClasses storagev1.StorageClassList
 	if err = virtualClient.List(ctx, &virtStorageClasses, client.MatchingLabels{SyncSourceLabelKey: SyncSourceHostLabel}); err != nil {

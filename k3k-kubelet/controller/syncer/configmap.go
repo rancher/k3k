@@ -94,7 +94,7 @@ func (c *ConfigMapSyncer) Reconcile(ctx context.Context, req reconcile.Request) 
 	// handle deletion
 	if !virtualConfigMap.DeletionTimestamp.IsZero() {
 		// deleting the synced configMap if exist
-		if err := c.HostClient.Delete(ctx, syncedConfigMap); err != nil && !apierrors.IsNotFound(err) {
+		if err := c.deleteHostCopy(ctx, &virtualConfigMap, syncedConfigMap); err != nil {
 			return reconcile.Result{}, err
 		}
 

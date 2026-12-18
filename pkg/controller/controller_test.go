@@ -210,6 +210,20 @@ func Test_FilterResources(t *testing.T) {
 			selector:  map[string]string{"app": "web"},
 			want:      true,
 		},
+		"equality selector does not match with deletion timestamp": {
+			enabled:   true,
+			deleted:   true,
+			objLabels: map[string]string{"app": "db"},
+			selector:  map[string]string{"app": "web"},
+			want:      true,
+		},
+		"equality selector matches with deletion timestamp": {
+			enabled:   true,
+			deleted:   true,
+			objLabels: map[string]string{"app": "web"},
+			selector:  map[string]string{"app": "web"},
+			want:      true,
+		},
 		"equality selector does not match": {
 			enabled:   true,
 			objLabels: map[string]string{"app": "db"},

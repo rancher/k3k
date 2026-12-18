@@ -93,13 +93,16 @@ func TestPriorityClassSyncerFilterResources(t *testing.T) {
 		{
 			name:       "disabled deletion",
 			syncConfig: v1beta1.PriorityClassSyncConfig{},
-			object: func() *schedulingv1.PriorityClass {
-				deleted := priorityClass.DeepCopy()
-				deletionTime := metav1.NewTime(time.Now())
-				deleted.DeletionTimestamp = &deletionTime
-
-				return deleted
-			}(),
+			object:     deletingPriorityClass(priorityClass),
+			filtered:   true,
+		},
+		{
+			name: "non-matching selector deletion",
+			syncConfig: v1beta1.PriorityClassSyncConfig{
+				Enabled:  true,
+				Selector: map[string]string{"environment": "staging"}, //nolint:staticcheck
+			},
+			object:   deletingPriorityClass(priorityClass),
 			filtered: true,
 		},
 	}
@@ -207,4 +210,12 @@ func newTestCluster(opts ...func(*v1beta1.Cluster)) *v1beta1.Cluster {
 	}
 
 	return c
+}
+
+func deletingPriorityClass(priorityClass *schedulingv1.PriorityClass) *schedulingv1.PriorityClass {
+	deleted := priorityClass.DeepCopy()
+	deletionTime := metav1.NewTime(time.Now())
+	deleted.DeletionTimestamp = &deletionTime
+
+	return deleted
 }

@@ -295,8 +295,8 @@ Once the virtual cluster is running, you can connect to it using the CLI:
 
 ```sh
 k3kcli kubeconfig generate mycluster
-export KUBECONFIG=$PWD/k3k-mycluster-mycluster-kubeconfig.yaml
+kubectl config use-context k3k-mycluster/mycluster
 kubectl get nodes
 ```
 
-This command generates a `kubeconfig` file, which you can use to access your virtual cluster via `kubectl`.
+Use `--out <path>` to also write a standalone kubeconfig.

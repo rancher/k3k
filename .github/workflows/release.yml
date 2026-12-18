@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-    - "v1.2.*"
+    - "v1.2.*-rc*"
   workflow_dispatch:
     inputs:
       commit:

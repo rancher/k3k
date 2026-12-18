@@ -3,7 +3,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"text/template"
 
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -46,11 +44,17 @@ const (
 	k3sLogDir        = "/var/log"
 	k3sLogFile       = k3sLogDir + "/k3s.log"
 	k3sVarRunDir     = "/var/run"
+	entrypointDir    = "/opt/rancher/entrypoint"
+	entrypointName   = "entrypoint"
 
 	// exposeSANsHashAnnotation is set on the server pods with a hash of the TLS SANs derived from the
 	// expose configuration. k3s reads the tls-san only at startup, so a change of these SANs
 	// (i.e. a LoadBalancer address being assigned or changed) needs to roll out the server pods.
 	exposeSANsHashAnnotation = "k3k.io/expose-sans-hash"
+
+	// entrypointHashAnnotation is set on the server pods with a hash of the entrypoint data.
+	// This ensures servers will restart when entrypoint script changes.
+	entrypointHashAnnotation = "k3k.io/entrypoint-hash"
 
 	// livenessProbeCommand fails the probe once k3s logs that the etcd member of this server was
 	// removed, so the container is restarted and k3s rejoins the cluster. It must not match the
@@ -83,7 +87,7 @@ func New(cluster *v1beta1.Cluster, client client.Client, token, image, imagePull
 	}
 }
 
-func (s *Server) podSpec(ctx context.Context, image, name string, persistent bool, startupCmd string) corev1.PodSpec {
+func (s *Server) podSpec(ctx context.Context, image, name string, persistent bool) corev1.PodSpec {
 	log := ctrl.LoggerFrom(ctx)
 
 	// Use the server affinity from the policy status if it exists, otherwise fall back to the spec.
@@ -110,6 +114,18 @@ func (s *Server) podSpec(ctx context.Context, image, name string, persistent boo
 						{
 							Key:  "config.yaml",
 							Path: "config.yaml",
+						},
+					},
+				},
+			},
+			{
+				Name: "entrypoint",
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: entrypointSecretName(s.cluster.Name),
+					Items: []corev1.KeyToPath{
+						{
+							Key:  "entrypoint.sh",
+							Path: "entrypoint.sh",
 						},
 					},
 				},
@@ -182,6 +198,11 @@ func (s *Server) podSpec(ctx context.Context, image, name string, persistent boo
 						ReadOnly:  false,
 					},
 					{
+						Name:      "entrypoint",
+						MountPath: entrypointDir,
+						ReadOnly:  true,
+					},
+					{
 						Name:      "run",
 						MountPath: k3sRunDir,
 						ReadOnly:  false,
@@ -216,13 +237,11 @@ func (s *Server) podSpec(ctx context.Context, image, name string, persistent boo
 		},
 	}
 
-	cmd := []string{
+	podSpec.Containers[0].Command = []string{
 		"/bin/sh",
-		"-c",
-		startupCmd,
+		filepath.Join(entrypointDir, "entrypoint.sh"),
 	}
 
-	podSpec.Containers[0].Command = cmd
 	if !persistent {
 		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
 			Name:     "varlibrancherk3s",
@@ -382,7 +401,6 @@ func (s *Server) StatefulServer(ctx context.Context, exposeSANs []string) (*apps
 	var (
 		replicas   int32
 		pvClaim    corev1.PersistentVolumeClaim
-		err        error
 		persistent bool
 	)
 
@@ -442,14 +460,19 @@ func (s *Server) StatefulServer(ctx context.Context, exposeSANs []string) (*apps
 		},
 	}
 
-	startupCommand, err := s.setupStartCommand()
+	podSpec := s.podSpec(ctx, image, name, persistent)
+	podSpec.Volumes = append(podSpec.Volumes, volumes...)
+	podSpec.Containers[0].VolumeMounts = append(podSpec.Containers[0].VolumeMounts, volumeMounts...)
+
+	annotations, err := s.entrypointAnnotation(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	podSpec := s.podSpec(ctx, image, name, persistent, startupCommand)
-	podSpec.Volumes = append(podSpec.Volumes, volumes...)
-	podSpec.Containers[0].VolumeMounts = append(podSpec.Containers[0].VolumeMounts, volumeMounts...)
+	exposeSANsAnnotations := exposeSANsAnnotations(exposeSANs)
+	for k, v := range exposeSANsAnnotations {
+		annotations[k] = v
+	}
 
 	ss := &appsv1.StatefulSet{
 		Kind:       "StatefulSet",
@@ -464,12 +487,13 @@ func (s *Server) StatefulServer(ctx context.Context, exposeSANs []string) (*apps
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels:      selector.MatchLabels,
-					Annotations: exposeSANsAnnotations(exposeSANs),
+					Annotations: annotations,
 				},
 				Spec: podSpec,
 			},
 		},
 	}
+
 	if s.cluster.Spec.Persistence.Type == v1beta1.DynamicPersistenceMode {
 		ss.Spec.VolumeClaimTemplates = []corev1.PersistentVolumeClaim{pvClaim}
 	}
@@ -495,6 +519,24 @@ func exposeSANsAnnotations(exposeSANs []string) map[string]string {
 	}
 }
 
+func (s *Server) entrypointAnnotation(ctx context.Context) (map[string]string, error) {
+	var entrypointSecret corev1.Secret
+
+	nn := types.NamespacedName{
+		Name:      entrypointSecretName(s.cluster.Name),
+		Namespace: s.cluster.Namespace,
+	}
+	if err := s.client.Get(ctx, nn, &entrypointSecret); err != nil {
+		return nil, err
+	}
+
+	hash := sha256.Sum256([]byte(entrypointSecret.Data["entrypoint.sh"]))
+
+	return map[string]string{
+		entrypointHashAnnotation: hex.EncodeToString(hash[:]),
+	}, nil
+}
+
 func (s *Server) setupDynamicPersistence() corev1.PersistentVolumeClaim {
 	return corev1.PersistentVolumeClaim{
 		Kind:       "PersistentVolumeClaim",
@@ -511,43 +553,6 @@ func (s *Server) setupDynamicPersistence() corev1.PersistentVolumeClaim {
 			},
 		},
 	}
-}
-
-func (s *Server) setupStartCommand() (string, error) {
-	var output bytes.Buffer
-
-	tmpl := StartupCommand
-
-	mode := "single"
-	if *s.cluster.Spec.Servers > 1 {
-		mode = "ha"
-	}
-
-	var runtimeClass string
-	if s.cluster.Spec.RuntimeClassName != nil {
-		runtimeClass = *s.cluster.Spec.RuntimeClassName
-	}
-
-	tmplCmd, err := template.New("").Option("missingkey=error").Parse(tmpl)
-	if err != nil {
-		return "", err
-	}
-
-	err = tmplCmd.Execute(&output, map[string]string{
-		"ETCD_DIR":      k3sEtcdDataDir,
-		"INIT_CONFIG":   filepath.Join(k3sInitConfigDir, "config.yaml"),
-		"SERVER_CONFIG": filepath.Join(k3sConfigDir, "config.yaml"),
-		"CLUSTER_MODE":  mode,
-		"K3K_MODE":      string(s.cluster.Spec.Mode),
-		"EXTRA_ARGS":    strings.Join(s.cluster.Spec.ServerArgs, " "),
-		"RUNTIME_CLASS": runtimeClass,
-		"LOG_FILE":      k3sLogFile,
-	})
-	if err != nil {
-		return "", err
-	}
-
-	return output.String(), nil
 }
 
 func (s *Server) buildCABundleVolumes(ctx context.Context) ([]corev1.Volume, []corev1.VolumeMount, error) {

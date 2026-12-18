@@ -34,6 +34,20 @@ func baseVirtualAgentPodSpec(v VirtualAgent) corev1.PodSpec {
 				},
 			},
 			{
+				Name: "entrypoint",
+				VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{
+						SecretName: entrypointSecretName(v.cluster.Name),
+						Items: []corev1.KeyToPath{
+							{
+								Key:  "entrypoint.sh",
+								Path: "entrypoint.sh",
+							},
+						},
+					},
+				},
+			},
+			{
 				Name: "run",
 				VolumeSource: corev1.VolumeSource{
 					EmptyDir: &corev1.EmptyDirVolumeSource{},
@@ -78,15 +92,29 @@ func baseVirtualAgentPodSpec(v VirtualAgent) corev1.PodSpec {
 				SecurityContext: &corev1.SecurityContext{
 					Privileged: new(true),
 				},
-				Args: []string{"agent", "--config", "/opt/rancher/k3s/config.yaml"},
 				Command: []string{
-					"/bin/k3s",
+					"sh", "/opt/rancher/entrypoint/entrypoint.sh",
+				},
+				Env: []corev1.EnvVar{
+					{
+						Name: "POD_NAME",
+						ValueFrom: &corev1.EnvVarSource{
+							FieldRef: &corev1.ObjectFieldSelector{
+								FieldPath: "metadata.name",
+							},
+						},
+					},
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{
 						Name:      "config",
 						MountPath: "/opt/rancher/k3s/",
 						ReadOnly:  false,
+					},
+					{
+						Name:      "entrypoint",
+						MountPath: "/opt/rancher/entrypoint/",
+						ReadOnly:  true,
 					},
 					{
 						Name:      "run",
@@ -145,6 +173,20 @@ func kataVirtualAgentPodSpec(v VirtualAgent) corev1.PodSpec {
 				},
 			},
 			{
+				Name: "entrypoint",
+				VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{
+						SecretName: entrypointSecretName(v.cluster.Name),
+						Items: []corev1.KeyToPath{
+							{
+								Key:  "entrypoint.sh",
+								Path: "entrypoint.sh",
+							},
+						},
+					},
+				},
+			},
+			{
 				Name: "dev-kmsg",
 				VolumeSource: corev1.VolumeSource{
 					HostPath: &corev1.HostPathVolumeSource{
@@ -161,15 +203,29 @@ func kataVirtualAgentPodSpec(v VirtualAgent) corev1.PodSpec {
 				SecurityContext: &corev1.SecurityContext{
 					Privileged: new(true),
 				},
-				Args: []string{"agent", "--config", "/opt/rancher/k3s/config.yaml"},
 				Command: []string{
-					"/bin/k3s",
+					"sh", "/opt/rancher/entrypoint/entrypoint.sh",
+				},
+				Env: []corev1.EnvVar{
+					{
+						Name: "POD_NAME",
+						ValueFrom: &corev1.EnvVarSource{
+							FieldRef: &corev1.ObjectFieldSelector{
+								FieldPath: "metadata.name",
+							},
+						},
+					},
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{
 						Name:      "config",
 						MountPath: "/opt/rancher/k3s/",
 						ReadOnly:  false,
+					},
+					{
+						Name:      "entrypoint",
+						MountPath: "/opt/rancher/entrypoint/",
+						ReadOnly:  true,
 					},
 					{
 						Name:      "dev-kmsg",
@@ -384,7 +440,7 @@ func Test_virtualAgentPodSpec(t *testing.T) {
 			},
 		},
 		{
-			name: "agent args from spec are appended to default args",
+			name: "agent args from spec are not set as container args",
 			virtualAgent: VirtualAgent{
 				Config: &Config{
 					cluster: &v1beta1.Cluster{
@@ -402,12 +458,7 @@ func Test_virtualAgentPodSpec(t *testing.T) {
 				},
 				Image: "rancher/k3k:latest",
 			},
-			expectedPodSpec: func(va VirtualAgent) corev1.PodSpec {
-				spec := baseVirtualAgentPodSpec(va)
-				spec.Containers[0].Args = append(spec.Containers[0].Args, "fake-arg-1=true", "fake-arg-2=true")
-
-				return spec
-			},
+			expectedPodSpec: baseVirtualAgentPodSpec,
 		},
 		{
 			name: "agent envs from spec are appended to default env",
@@ -430,10 +481,10 @@ func Test_virtualAgentPodSpec(t *testing.T) {
 			},
 			expectedPodSpec: func(sa VirtualAgent) corev1.PodSpec {
 				spec := baseVirtualAgentPodSpec(sa)
-				spec.Containers[0].Env = []corev1.EnvVar{
-					{Name: "CUSTOM_VAR", Value: "custom-value"},
-					{Name: "ANOTHER_VAR", Value: "another-value"},
-				}
+				spec.Containers[0].Env = append(spec.Containers[0].Env,
+					corev1.EnvVar{Name: "CUSTOM_VAR", Value: "custom-value"},
+					corev1.EnvVar{Name: "ANOTHER_VAR", Value: "another-value"},
+				)
 
 				return spec
 			},
@@ -802,6 +853,64 @@ func Test_virtualAgentPodSpec(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			podSpec := tt.virtualAgent.podSpec(context.Background(), tt.virtualAgent.Image, "k3k-agent")
 			assert.Equal(t, tt.expectedPodSpec(tt.virtualAgent), podSpec)
+		})
+	}
+}
+
+func Test_virtualAgentParseEntrypointTemplate(t *testing.T) {
+	tests := []struct {
+		name             string
+		spec             v1beta1.ClusterSpec
+		expectedContains []string
+	}{
+		{
+			name: "default cluster",
+			expectedContains: []string{
+				`runtime_class=""`,
+				`EXTRA_ARGS=""`,
+				`/bin/k3s agent --config "/opt/rancher/k3s/config.yaml" ${EXTRA_ARGS}`,
+			},
+		},
+		{
+			name: "agent args are rendered into the entrypoint",
+			spec: v1beta1.ClusterSpec{
+				AgentArgs: []string{"--fake-arg-1=true", "--fake-arg-2=true"},
+			},
+			expectedContains: []string{
+				`EXTRA_ARGS="--fake-arg-1=true --fake-arg-2=true"`,
+			},
+		},
+		{
+			name: "runtime class is rendered into the entrypoint",
+			spec: v1beta1.ClusterSpec{
+				RuntimeClassName: new("kata"),
+			},
+			expectedContains: []string{
+				`runtime_class="kata"`,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			va := VirtualAgent{
+				Config: &Config{
+					cluster: &v1beta1.Cluster{
+						ObjectMeta: metav1.ObjectMeta{Name: "vc", Namespace: "virtual-test"},
+						Spec:       tt.spec,
+					},
+				},
+			}
+
+			data, err := va.parseEntrypointTemplate()
+			assert.NoError(t, err)
+
+			entry := string(data)
+			assert.NotContains(t, entry, "{{")
+
+			for _, s := range tt.expectedContains {
+				assert.Contains(t, entry, s)
+			}
 		})
 	}
 }

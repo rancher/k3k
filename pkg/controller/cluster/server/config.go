@@ -1,7 +1,12 @@
 package server
 
 import (
+	"bytes"
+	"embed"
 	"fmt"
+	"path/filepath"
+	"strings"
+	"text/template"
 
 	"go.yaml.in/yaml/v4"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -11,6 +16,9 @@ import (
 	"github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
 	"github.com/rancher/k3k/pkg/controller"
 )
+
+//go:embed templates/*
+var templates embed.FS
 
 // serverConfig are few options from k3s server options that will
 // construct the yaml config file for k3s server
@@ -114,4 +122,68 @@ func configSecretName(clusterName string, init bool) string {
 	}
 
 	return controller.SafeConcatNameWithPrefix(clusterName, initConfigName)
+}
+
+// Entrypoint returns the Secret holding the entrypoint script of the server pods.
+func (s *Server) Entrypoint() (*corev1.Secret, error) {
+	name := entrypointSecretName(s.cluster.Name)
+
+	serverEntrypoint, err := s.parseEntrypointTemplate()
+	if err != nil {
+		return nil, err
+	}
+
+	return &corev1.Secret{
+		Kind:       "Secret",
+		APIVersion: "v1",
+		Name:       name,
+		Namespace:  s.cluster.Namespace,
+		Data: map[string][]byte{
+			"entrypoint.sh": serverEntrypoint,
+		},
+	}, nil
+}
+
+func entrypointSecretName(clusterName string) string {
+	return controller.SafeConcatNameWithPrefix(clusterName, entrypointName)
+}
+
+func (s *Server) parseEntrypointTemplate() ([]byte, error) {
+	tmpl, err := templates.ReadFile("templates/entrypoint.sh")
+	if err != nil {
+		return nil, err
+	}
+
+	tmplCmd, err := template.New("").Option("missingkey=error").Parse(string(tmpl))
+	if err != nil {
+		return nil, err
+	}
+
+	var output bytes.Buffer
+
+	mode := "single"
+	if *s.cluster.Spec.Servers > 1 {
+		mode = "ha"
+	}
+
+	var runtimeClass string
+	if s.cluster.Spec.RuntimeClassName != nil {
+		runtimeClass = *s.cluster.Spec.RuntimeClassName
+	}
+
+	err = tmplCmd.Execute(&output, map[string]string{
+		"ETCD_DIR":      k3sEtcdDataDir,
+		"INIT_CONFIG":   filepath.Join(k3sInitConfigDir, "config.yaml"),
+		"SERVER_CONFIG": filepath.Join(k3sConfigDir, "config.yaml"),
+		"CLUSTER_MODE":  mode,
+		"K3K_MODE":      string(s.cluster.Spec.Mode),
+		"EXTRA_ARGS":    strings.Join(s.cluster.Spec.ServerArgs, " "),
+		"RUNTIME_CLASS": runtimeClass,
+		"LOG_FILE":      k3sLogFile,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return output.Bytes(), nil
 }

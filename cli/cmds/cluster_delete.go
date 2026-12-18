@@ -136,25 +136,59 @@ func resolveClusterArg(appCtx *AppContext, arg string) (namespace, name string, 
 func deleteCluster(ctx context.Context, client ctrlclient.Client, cluster *v1beta1.Cluster) error {
 	logrus.Infof("Deleting '%s' cluster in namespace '%s'", cluster.Name, cluster.Namespace)
 
-	// keep bootstrap secrets and tokens if --keep-data flag is passed
+	// keep bootstrap secrets, tokens and PVCs if --keep-data flag is passed
+	serverPVCs := ctrlclient.MatchingLabels(map[string]string{"cluster": cluster.Name, "role": "server"})
+
 	if keepData {
 		// skip removing tokenSecret
 		if err := RemoveOwnerReferenceFromSecret(ctx, k3kcluster.TokenSecretName(cluster.Name), client, *cluster); err != nil {
 			return err
 		}
+
+		// skip removing the PVC
+		if err := removeOwnerReferenceFromPVCs(ctx, client, cluster, serverPVCs); err != nil {
+			return err
+		}
 	} else {
-		matchingLabels := ctrlclient.MatchingLabels(map[string]string{"cluster": cluster.Name, "role": "server"})
 		listOpts := ctrlclient.ListOptions{Namespace: cluster.Namespace}
-		matchingLabels.ApplyToList(&listOpts)
+		serverPVCs.ApplyToList(&listOpts)
 		deleteOpts := &ctrlclient.DeleteAllOfOptions{ListOptions: listOpts}
 
-		if err := client.DeleteAllOf(ctx, &corev1.PersistentVolumeClaim{}, deleteOpts); err != nil {
-			return ctrlclient.IgnoreNotFound(err)
+		if err := client.DeleteAllOf(ctx, &corev1.PersistentVolumeClaim{}, deleteOpts); ctrlclient.IgnoreNotFound(err) != nil {
+			return err
 		}
 	}
 
 	if err := client.Delete(ctx, cluster); err != nil {
 		return ctrlclient.IgnoreNotFound(err)
+	}
+
+	return nil
+}
+
+// removeOwnerReferenceFromPVCs detaches the PersistentVolumeClaims matching the selector
+// from their cluster, so they survive the cluster's deletion.
+func removeOwnerReferenceFromPVCs(ctx context.Context, cl ctrlclient.Client, cluster *v1beta1.Cluster, selector ctrlclient.MatchingLabels) error {
+	var pvcs corev1.PersistentVolumeClaimList
+
+	if err := cl.List(ctx, &pvcs, ctrlclient.InNamespace(cluster.Namespace), selector); err != nil {
+		return err
+	}
+
+	for i := range pvcs.Items {
+		pvc := &pvcs.Items[i]
+
+		if !metav1.IsControlledBy(pvc, cluster) {
+			continue
+		}
+
+		if err := controllerutil.RemoveOwnerReference(cluster, pvc, cl.Scheme()); err != nil {
+			return err
+		}
+
+		if err := cl.Update(ctx, pvc); err != nil {
+			return err
+		}
 	}
 
 	return nil

@@ -27,6 +27,7 @@ import (
 
 	"github.com/rancher/k3k/k3k-kubelet/translate"
 	"github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
+	"github.com/rancher/k3k/pkg/controller"
 	"github.com/rancher/k3k/pkg/controller/certs"
 	"github.com/rancher/k3k/pkg/controller/cluster"
 	"github.com/rancher/k3k/pkg/controller/kubeconfig"
@@ -457,6 +458,18 @@ func restartServerPod(ctx context.Context, virtualCluster *VirtualCluster) {
 		Should(Succeed())
 }
 
+func entrypointSecret(ctx context.Context, virtualCluster *VirtualCluster, role string) *corev1.Secret {
+	entrypointName := "agent-entrypoint"
+	if role == "server" {
+		entrypointName = "server-entrypoint"
+	}
+
+	secret, err := k8s.CoreV1().Secrets(virtualCluster.Cluster.Namespace).Get(ctx, controller.SafeConcatNameWithPrefix(virtualCluster.Cluster.Name, entrypointName), metav1.GetOptions{})
+	Expect(err).To(Not(HaveOccurred()))
+
+	return secret
+}
+
 func listServerPods(ctx context.Context, virtualCluster *VirtualCluster) []corev1.Pod {
 	labelSelector := "cluster=" + virtualCluster.Cluster.Name + ",role=server"
 
@@ -487,16 +500,9 @@ func getEnv(pod *corev1.Pod, envName string) (string, bool) {
 	return "", false
 }
 
-// isArgFound will return true if the argument passed to the function is found in container args
-func isArgFound(pod *corev1.Pod, arg string) bool {
-	container := pod.Spec.Containers[0]
-	for _, cmd := range container.Command {
-		if strings.Contains(cmd, arg) {
-			return true
-		}
-	}
-
-	return false
+// isArgFound will return true if the argument passed to the function is found in entrypoint data
+func isArgFound(entrypointSecret *corev1.Secret, arg string) bool {
+	return strings.Contains(string(entrypointSecret.Data["entrypoint.sh"]), arg)
 }
 
 func newS3ConfigSecret(name, namespace, endpoint string) *corev1.Secret {

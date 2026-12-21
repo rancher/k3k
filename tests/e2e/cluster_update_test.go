@@ -212,12 +212,11 @@ var _ = When("a shared mode cluster update its server args", Label(updateTestsLa
 			RestConfig: restConfig,
 			Client:     client,
 		}
-		sPods := listServerPods(ctx, virtualCluster)
-		Expect(len(sPods)).To(Equal(1))
 
-		serverPod := sPods[0]
+		serverEntrypointSecret := entrypointSecret(ctx, virtualCluster, "server")
+		Expect(serverEntrypointSecret.Data).To(HaveKey("entrypoint.sh"))
 
-		Expect(isArgFound(&serverPod, "--node-label=test_server=not_upgraded")).To(BeTrue())
+		Expect(isArgFound(serverEntrypointSecret, "--node-label=test_server=not_upgraded")).To(BeTrue())
 	})
 	It("will update server args", func() {
 		Eventually(func(g Gomega) {
@@ -242,7 +241,10 @@ var _ = When("a shared mode cluster update its server args", Label(updateTestsLa
 			g.Expect(cond).NotTo(BeNil())
 			g.Expect(cond.Status).To(BeEquivalentTo(metav1.ConditionTrue))
 
-			g.Expect(isArgFound(&sPods[0], "--node-label=test_server=upgraded")).To(BeTrue())
+			serverEntrypointSecret := entrypointSecret(ctx, virtualCluster, "server")
+			g.Expect(serverEntrypointSecret.Data).To(HaveKey("entrypoint.sh"))
+
+			g.Expect(isArgFound(serverEntrypointSecret, "--node-label=test_server=upgraded")).To(BeTrue())
 		}).
 			WithPolling(time.Second * 2).
 			WithTimeout(time.Minute * 2).
@@ -434,12 +436,11 @@ var _ = When("a virtual mode cluster update its server args", Label(updateTestsL
 			RestConfig: restConfig,
 			Client:     client,
 		}
-		sPods := listServerPods(ctx, virtualCluster)
-		Expect(len(sPods)).To(Equal(1))
 
-		serverPod := sPods[0]
+		serverEntrypointSecret := entrypointSecret(ctx, virtualCluster, "server")
+		Expect(serverEntrypointSecret.Data).To(HaveKey("entrypoint.sh"))
 
-		Expect(isArgFound(&serverPod, "--node-label=test_server=not_upgraded")).To(BeTrue())
+		Expect(isArgFound(serverEntrypointSecret, "--node-label=test_server=not_upgraded")).To(BeTrue())
 	})
 	It("will update server args", func() {
 		Eventually(func(g Gomega) {
@@ -464,7 +465,79 @@ var _ = When("a virtual mode cluster update its server args", Label(updateTestsL
 			g.Expect(cond).NotTo(BeNil())
 			g.Expect(cond.Status).To(BeEquivalentTo(metav1.ConditionTrue))
 
-			g.Expect(isArgFound(&sPods[0], "--node-label=test_server=upgraded")).To(BeTrue())
+			serverEntrypointSecret := entrypointSecret(ctx, virtualCluster, "server")
+			g.Expect(serverEntrypointSecret.Data).To(HaveKey("entrypoint.sh"))
+
+			g.Expect(isArgFound(serverEntrypointSecret, "--node-label=test_server=upgraded")).To(BeTrue())
+		}).
+			WithPolling(time.Second * 2).
+			WithTimeout(time.Minute * 2).
+			Should(Succeed())
+	})
+})
+
+var _ = When("a virtual mode cluster update its agent args", Label(updateTestsLabel), Label(configTestsLabel), Label(slowTestsLabel), func() {
+	var virtualCluster *VirtualCluster
+
+	ctx := context.Background()
+
+	BeforeEach(func() {
+		namespace := fwk3k.CreateNamespace(k8s)
+
+		DeferCleanup(func() {
+			fwk3k.DeleteNamespaces(k8s, namespace.Name)
+		})
+
+		cluster := NewCluster(namespace.Name)
+
+		cluster.Spec.AgentArgs = []string{
+			"--node-label=test_agent=not_upgraded",
+		}
+
+		cluster.Spec.Mode = v1beta1.VirtualClusterMode
+		cluster.Spec.Agents = new(int32(1))
+
+		CreateCluster(cluster)
+
+		client, restConfig := NewVirtualK8sClientAndConfig(cluster)
+
+		virtualCluster = &VirtualCluster{
+			Cluster:    cluster,
+			RestConfig: restConfig,
+			Client:     client,
+		}
+
+		agentEntrypointSecret := entrypointSecret(ctx, virtualCluster, "agent")
+		Expect(agentEntrypointSecret.Data).To(HaveKey("entrypoint.sh"))
+
+		Expect(isArgFound(agentEntrypointSecret, "--node-label=test_agent=not_upgraded")).To(BeTrue())
+	})
+	It("will update agent args", func() {
+		Eventually(func(g Gomega) {
+			var cluster v1beta1.Cluster
+
+			err := k8sClient.Get(ctx, ctrlruntimeclient.ObjectKeyFromObject(virtualCluster.Cluster), &cluster)
+			g.Expect(err).NotTo(HaveOccurred())
+
+			cluster.Spec.AgentArgs = []string{
+				"--node-label=test_agent=upgraded",
+			}
+
+			err = k8sClient.Update(ctx, &cluster)
+			g.Expect(err).NotTo(HaveOccurred())
+
+			aPods := listAgentPods(ctx, virtualCluster)
+			g.Expect(len(aPods)).To(Equal(1))
+
+			agentPod := aPods[0]
+			_, cond := pod.GetPodCondition(&agentPod.Status, corev1.PodReady)
+			g.Expect(cond).NotTo(BeNil())
+			g.Expect(cond.Status).To(BeEquivalentTo(metav1.ConditionTrue))
+
+			agentEntrypointSecret := entrypointSecret(ctx, virtualCluster, "agent")
+			g.Expect(agentEntrypointSecret.Data).To(HaveKey("entrypoint.sh"))
+
+			g.Expect(isArgFound(agentEntrypointSecret, "--node-label=test_agent=upgraded")).To(BeTrue())
 		}).
 			WithPolling(time.Second * 2).
 			WithTimeout(time.Minute * 2).

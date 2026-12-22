@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	configName = "agent-config"
+	configName     = "agent-config"
+	entrypointName = "agent-entrypoint"
 )
 
 // ResourceEnsurer is implemented by the agent modes, which each create and update the
@@ -45,6 +46,10 @@ func NewConfig(cluster *v1beta1.Cluster, client ctrlruntimeclient.Client) *Confi
 
 func configSecretName(clusterName string) string {
 	return controller.SafeConcatNameWithPrefix(clusterName, configName)
+}
+
+func entrypointSecretName(clusterName string) string {
+	return controller.SafeConcatNameWithPrefix(clusterName, entrypointName)
 }
 
 func ensureObject(ctx context.Context, cfg *Config, obj ctrlruntimeclient.Object) error {

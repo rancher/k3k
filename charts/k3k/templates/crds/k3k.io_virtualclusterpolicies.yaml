@@ -2342,6 +2342,13 @@ spec:
 
                           Deprecated: use LabelSelector instead.
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                     required:
                     - enabled
                     type: object
@@ -2412,6 +2419,13 @@ spec:
 
                           Deprecated: use LabelSelector instead.
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                     required:
                     - enabled
                     type: object
@@ -2488,6 +2502,13 @@ spec:
 
                           Deprecated: use LabelSelector instead.
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                     required:
                     - enabled
                     type: object
@@ -2558,6 +2579,13 @@ spec:
 
                           Deprecated: use LabelSelector instead.
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                     required:
                     - enabled
                     type: object
@@ -2628,6 +2656,13 @@ spec:
 
                           Deprecated: use LabelSelector instead.
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                     required:
                     - enabled
                     type: object
@@ -2698,6 +2733,13 @@ spec:
 
                           Deprecated: use LabelSelector instead.
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                     type: object
                   services:
                     default:
@@ -2766,6 +2808,13 @@ spec:
 
                           Deprecated: use LabelSelector instead.
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                     required:
                     - enabled
                     type: object
@@ -2836,6 +2885,13 @@ spec:
 
                           Deprecated: use LabelSelector instead.
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                     required:
                     - enabled
                     type: object

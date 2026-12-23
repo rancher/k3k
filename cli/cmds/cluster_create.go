@@ -34,8 +34,7 @@ import (
 
 // CreateConfig holds the flags of the "cluster create" command.
 type CreateConfig struct {
-	kubeconfigOutFlags
-
+	out                  string
 	token                string
 	clusterCIDR          string
 	serviceCIDR          string
@@ -79,7 +78,7 @@ func NewClusterCreateCmd(appCtx *AppContext) *cobra.Command {
 
 	CobraFlagNamespace(appCtx, cmd, completeNamespaces)
 
-	CobraFlagKubeconfigOut(cmd, &createConfig.kubeconfigOutFlags)
+	CobraFlagKubeconfigOut(cmd, &createConfig.out)
 
 	return cmd
 }
@@ -207,7 +206,7 @@ func createAction(appCtx *AppContext, config *CreateConfig) func(cmd *cobra.Comm
 			kubeCluster.Server = serverURL.String()
 		}
 
-		if err := writeKubeconfig(appCtx, cluster, kubeconfig, config.standalonePath(cluster)); err != nil {
+		if err := writeKubeconfig(appCtx, cluster, kubeconfig, config.out); err != nil {
 			return err
 		}
 

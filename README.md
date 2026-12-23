@@ -138,11 +138,7 @@ The context is added to the kubeconfig `k3kcli` itself reads, following the same
 `kubectl` uses: the `--kubeconfig` flag, then `$KUBECONFIG`, then `$HOME/.kube/config`. Deleting
 the cluster with `k3kcli cluster delete` removes the context again.
 
-> [!NOTE]
-> `k3kcli` also still writes a standalone `./<namespace>-<name>-kubeconfig.yaml` file to the
-> current directory. **This is deprecated and will be removed in a future release.** Use
-> `--out <path>` to keep writing a standalone kubeconfig somewhere explicit, or `--no-out` to
-> write none and silence the warning.
+Use `--out <path>` with `cluster create` or `kubeconfig generate` to also write a standalone kubeconfig.
 
 You can also directly create a Cluster resource in some namespace, to create a K3k cluster:
 

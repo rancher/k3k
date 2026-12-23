@@ -350,6 +350,14 @@ type SecretSyncConfig struct {
 	//
 	// +optional
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // ServiceSyncConfig specifies the sync options for Services.
@@ -374,6 +382,14 @@ type ServiceSyncConfig struct {
 	//
 	// +optional
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // EndpointSliceSyncConfig specifies the sync options for EndpointSlices.
@@ -398,6 +414,14 @@ type EndpointSliceSyncConfig struct {
 	//
 	// +optional
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // ConfigMapSyncConfig specifies the sync options for ConfigMaps.
@@ -422,6 +446,14 @@ type ConfigMapSyncConfig struct {
 	//
 	// +optional
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // IngressSyncConfig specifies the sync options for Ingresses.
@@ -453,6 +485,14 @@ type IngressSyncConfig struct {
 	// +kubebuilder:default=false
 	// +optional
 	DisableTLSSecretTranslation bool `json:"disableTLSSecretTranslation,omitempty"`
+
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // PersistentVolumeClaimSyncConfig specifies the sync options for PersistentVolumeClaims.
@@ -477,6 +517,14 @@ type PersistentVolumeClaimSyncConfig struct {
 	//
 	// +optional
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // PriorityClassSyncConfig specifies the sync options for PriorityClasses.
@@ -501,6 +549,14 @@ type PriorityClassSyncConfig struct {
 	//
 	// +optional
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // StorageClassSyncConfig specifies the sync options for StorageClasses.
@@ -525,6 +581,14 @@ type StorageClassSyncConfig struct {
 	//
 	// +optional
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // ClusterMode is the possible provisioning mode of a Cluster.

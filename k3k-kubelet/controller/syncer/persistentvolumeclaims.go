@@ -86,7 +86,31 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 	}
 
 	if err := r.VirtualClient.Get(ctx, req.NamespacedName, &virtPVC); err != nil {
-		return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(err)
+		if !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, err
+		}
+
+		var hostPVC corev1.PersistentVolumeClaim
+
+		hostPVC.Name = r.Translator.TranslateName(req.Namespace, req.Name)
+		hostPVC.Namespace = cluster.Namespace
+
+		if err := r.HostClient.Delete(ctx, &hostPVC); err != nil && !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, err
+		}
+
+		var virtPV corev1.PersistentVolume
+
+		if err := r.VirtualClient.Get(ctx, types.NamespacedName{Name: req.Name}, &virtPV); err != nil {
+			return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(err)
+		}
+
+		claimRef := virtPV.Spec.ClaimRef
+		if virtPV.Labels[pseudoPVLabel] != "true" || claimRef == nil || claimRef.Namespace != req.Namespace || claimRef.Name != req.Name {
+			return reconcile.Result{}, nil
+		}
+
+		return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(r.VirtualClient.Delete(ctx, &virtPV))
 	}
 
 	syncedPVC := r.pvc(&virtPVC)
@@ -116,10 +140,12 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 		return reconcile.Result{}, nil
 	}
 
-	// Add finalizer if it does not exist
-	if controllerutil.AddFinalizer(&virtPVC, pvcFinalizerName) {
-		if err := r.VirtualClient.Update(ctx, &virtPVC); err != nil {
-			return reconcile.Result{}, err
+	// Add finalizer if it does not exist and if the SkipFinalizer option is false
+	if !controller.AppliedSync(&cluster).PersistentVolumeClaims.SkipFinalizer {
+		if controllerutil.AddFinalizer(&virtPVC, pvcFinalizerName) {
+			if err := r.VirtualClient.Update(ctx, &virtPVC); err != nil {
+				return reconcile.Result{}, err
+			}
 		}
 	}
 

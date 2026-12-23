@@ -71,7 +71,16 @@ func (r *EndpointSliceReconciler) Reconcile(ctx context.Context, req reconcile.R
 	}
 
 	if err := r.VirtualClient.Get(ctx, req.NamespacedName, &virtEndpointSlice); err != nil {
-		return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(err)
+		if !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, err
+		}
+
+		var hostEndpointSlice discoveryv1.EndpointSlice
+
+		hostEndpointSlice.Name = r.Translator.TranslateName(req.Namespace, req.Name)
+		hostEndpointSlice.Namespace = cluster.Namespace
+
+		return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(r.HostClient.Delete(ctx, &hostEndpointSlice))
 	}
 
 	syncedEndpointSlice := r.endpointSlice(&virtEndpointSlice)
@@ -97,10 +106,12 @@ func (r *EndpointSliceReconciler) Reconcile(ctx context.Context, req reconcile.R
 		return reconcile.Result{}, nil
 	}
 
-	// Add finalizer if it does not exist
-	if controllerutil.AddFinalizer(&virtEndpointSlice, endpointSliceFinalizerName) {
-		if err := r.VirtualClient.Update(ctx, &virtEndpointSlice); err != nil {
-			return reconcile.Result{}, err
+	// Add finalizer if it does not exist and if the SkipFinalizer option is false
+	if !controller.AppliedSync(&cluster).EndpointSlices.SkipFinalizer {
+		if controllerutil.AddFinalizer(&virtEndpointSlice, endpointSliceFinalizerName) {
+			if err := r.VirtualClient.Update(ctx, &virtEndpointSlice); err != nil {
+				return reconcile.Result{}, err
+			}
 		}
 	}
 

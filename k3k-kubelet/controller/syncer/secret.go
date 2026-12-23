@@ -82,7 +82,17 @@ func (s *SecretSyncer) Reconcile(ctx context.Context, req reconcile.Request) (re
 	var virtualSecret corev1.Secret
 
 	if err := s.VirtualClient.Get(ctx, req.NamespacedName, &virtualSecret); err != nil {
-		return reconcile.Result{}, client.IgnoreNotFound(err)
+		if !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, err
+		}
+
+		// attempt to delete the orphaned host secret if exists
+		var hostSecret corev1.Secret
+
+		hostSecret.Name = s.Translator.TranslateName(req.Namespace, req.Name)
+		hostSecret.Namespace = cluster.Namespace
+
+		return reconcile.Result{}, client.IgnoreNotFound(s.HostClient.Delete(ctx, &hostSecret))
 	}
 
 	syncedSecret := s.translateSecret(&virtualSecret)
@@ -108,10 +118,12 @@ func (s *SecretSyncer) Reconcile(ctx context.Context, req reconcile.Request) (re
 		return reconcile.Result{}, nil
 	}
 
-	// Add finalizer if it does not exist
-	if controllerutil.AddFinalizer(&virtualSecret, secretFinalizerName) {
-		if err := s.VirtualClient.Update(ctx, &virtualSecret); err != nil {
-			return reconcile.Result{}, err
+	// Add finalizer if it does not exist and if the SkipFinalizer option is false
+	if !controller.AppliedSync(&cluster).Secrets.SkipFinalizer {
+		if controllerutil.AddFinalizer(&virtualSecret, secretFinalizerName) {
+			if err := s.VirtualClient.Update(ctx, &virtualSecret); err != nil {
+				return reconcile.Result{}, err
+			}
 		}
 	}
 

@@ -5,9 +5,30 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
 )
+
+func TestRestoreJobsUseServerImagePullSecrets(t *testing.T) {
+	cluster := newTestCluster(func(c *v1beta1.Cluster) {
+		c.Spec.Version = "v1.37.2-k3s1"
+	})
+	s := New(cluster, nil, "", "registry.example.test/k3s", "", []string{"registry-credentials"})
+	restore := &v1beta1.EtcdRestore{Name: "test-restore", Namespace: cluster.Namespace}
+	snapshot := &v1beta1.EtcdSnapshot{Status: v1beta1.EtcdSnapshotStatus{Filename: "test-snapshot"}}
+
+	jobs, err := s.RestoreJobs(t.Context(), restore, snapshot, 3)
+	require.NoError(t, err)
+	require.Len(t, jobs.Items, 3)
+
+	want := []corev1.LocalObjectReference{{Name: "registry-credentials"}}
+	for _, job := range jobs.Items {
+		assert.Equal(t, want, job.Spec.Template.Spec.ImagePullSecrets, "pull secrets for Job %s", job.Name)
+	}
+}
 
 func Test_baseRestorePodSpec_PriorityClassName(t *testing.T) {
 	tests := map[string]struct {

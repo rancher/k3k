@@ -86,7 +86,7 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, req reconcile.Request
 	// handle deletion
 	if !virtService.DeletionTimestamp.IsZero() {
 		// deleting the synced service if exists
-		if err := r.HostClient.Delete(ctx, syncedService); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.deleteHostCopy(ctx, &virtService, syncedService); err != nil {
 			return reconcile.Result{}, err
 		}
 

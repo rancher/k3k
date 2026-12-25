@@ -25,6 +25,10 @@ const (
 	pvcControllerName = "pvc-syncer-controller"
 	pvcFinalizerName  = "pvc.k3k.io/finalizer"
 	pseudoPVLabel     = "pod.k3k.io/pseudoPV"
+	// syncedPVUIDAnnotation is the annotation of the host PVC that records the UID of the virtual PV that the
+	// syncer created for it, empty if the PV already existed. Only the syncer can write it, unlike the labels
+	// and the finalizers of the virtual objects.
+	syncedPVUIDAnnotation = translate.MetadataPrefix + "pv-uid"
 )
 
 // PVCReconciler syncs the PersistentVolumeClaims of the virtual cluster to the host cluster.
@@ -96,14 +100,22 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 
 	// handle deletion
 	if !virtPVC.DeletionTimestamp.IsZero() {
-		// deleting the synced pvc if exists
-		if err := r.HostClient.Delete(ctx, syncedPVC); err != nil && !apierrors.IsNotFound(err) {
+		// the synced PVC is the proof that the PVC was synced, and so that the virtual PV with the same name
+		// is the one made for it: the finalizer and the label are writable by the users of the virtual cluster
+		hostPVC, err := r.syncedHostCopy(ctx, &virtPVC, syncedPVC)
+		if err != nil {
 			return reconcile.Result{}, err
 		}
 
-		// delete the synced virtual PV
-		if err := r.VirtualClient.Delete(ctx, newPersistentVolume(&virtPVC)); err != nil && !apierrors.IsNotFound(err) {
-			return reconcile.Result{}, err
+		if hostPVC != nil {
+			// delete the PV first: if deleting the PVC fails, the PV is deleted at the next try
+			if err := r.deleteSyncedVirtualPV(ctx, &virtPVC, hostPVC); err != nil {
+				return reconcile.Result{}, err
+			}
+
+			if err := deleteChecked(ctx, r.HostClient, hostPVC); err != nil {
+				return reconcile.Result{}, err
+			}
 		}
 
 		// remove the finalizer after cleaning up the synced pvc
@@ -145,7 +157,44 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 
 	// Creating a virtual PV to bound the existing PVC in the virtual cluster - needed for scheduling of
 	// the consumer pods
-	return reconcile.Result{}, r.createVirtualPersistentVolume(ctx, virtPVC)
+	return reconcile.Result{}, r.createVirtualPersistentVolume(ctx, virtPVC, syncedPVC)
+}
+
+// deleteSyncedVirtualPV deletes the virtual PV that the syncer created for the PVC, if it exists. The PV with
+// the same name could also belong to the users of the virtual cluster, and is kept in that case.
+//
+// The PV is the one that the syncer created if its UID is the one recorded on the host PVC. The host PVCs synced
+// by the older versions have no record, for them the label that the syncer sets on its PVs is all there is.
+func (r *PVCReconciler) deleteSyncedVirtualPV(ctx context.Context, pvc *corev1.PersistentVolumeClaim, hostPVC ctrlruntimeclient.Object) error {
+	var pv corev1.PersistentVolume
+
+	if err := r.VirtualClient.Get(ctx, types.NamespacedName{Name: pvc.Name}, &pv); err != nil {
+		return ctrlruntimeclient.IgnoreNotFound(err)
+	}
+
+	if recorded, hasRecord := hostPVC.GetAnnotations()[syncedPVUIDAnnotation]; hasRecord {
+		if recorded == "" || recorded != string(pv.UID) {
+			return nil
+		}
+	} else if pv.Labels[pseudoPVLabel] != "true" {
+		return nil
+	}
+
+	return deleteChecked(ctx, r.VirtualClient, &pv)
+}
+
+// recordCreatedPV records on the host PVC the UID of the virtual PV that the syncer created for it, which is empty
+// if the PV already existed.
+func (r *PVCReconciler) recordCreatedPV(ctx context.Context, hostPVC *corev1.PersistentVolumeClaim, uid types.UID) error {
+	orig := hostPVC.DeepCopy()
+
+	if hostPVC.Annotations == nil {
+		hostPVC.Annotations = map[string]string{}
+	}
+
+	hostPVC.Annotations[syncedPVUIDAnnotation] = string(uid)
+
+	return r.HostClient.Patch(ctx, hostPVC, ctrlruntimeclient.MergeFrom(orig))
 }
 
 func (r *PVCReconciler) pvc(obj *corev1.PersistentVolumeClaim) *corev1.PersistentVolumeClaim {
@@ -155,13 +204,27 @@ func (r *PVCReconciler) pvc(obj *corev1.PersistentVolumeClaim) *corev1.Persisten
 	return hostPVC
 }
 
-func (r *PVCReconciler) createVirtualPersistentVolume(ctx context.Context, pvc corev1.PersistentVolumeClaim) error {
+func (r *PVCReconciler) createVirtualPersistentVolume(ctx context.Context, pvc corev1.PersistentVolumeClaim, hostPVC *corev1.PersistentVolumeClaim) error {
 	log := ctrl.LoggerFrom(ctx)
 	log.V(1).Info("Creating virtual PersistentVolume")
 
 	pv := newPersistentVolume(&pvc)
 
-	if err := r.VirtualClient.Create(ctx, pv); err != nil && !apierrors.IsAlreadyExists(err) {
+	// a PV with this name could already exist, if the users of the virtual cluster made it: it is used as is, but
+	// the syncer didn't create it, and must not delete it later
+	var createdPVUID types.UID
+
+	err := r.VirtualClient.Create(ctx, pv)
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+
+	if err == nil {
+		createdPVUID = pv.UID
+	}
+
+	// record which PV the syncer created on the host PVC, that the users of the virtual cluster can't write
+	if err := r.recordCreatedPV(ctx, hostPVC, createdPVUID); err != nil {
 		return err
 	}
 

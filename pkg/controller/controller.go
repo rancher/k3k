@@ -147,19 +147,24 @@ func SafeConcatName(name ...string) string {
 // enabled flag, equality based Selector and set based LabelSelector
 //
 // It returns true if the object matches the criteria or if the selector is empty, and false otherwise.
-// If the resource is not enabled, it only returns true if the object has a deletion timestamp.
+// Objects with a deletion timestamp always pass, so that the syncers can clean up the host copy and remove
+// their finalizer even if the object doesn't match the selector anymore, or if the sync was disabled.
 // Errors from parsed selectors are logged and ignored
 func FilterResources(ctx context.Context, object client.Object, enabled bool, selector map[string]string, labelSelector *metav1.LabelSelector) bool {
 	log := ctrl.LoggerFrom(ctx)
-	// If syncing is disabled, only process deletions to allow for cleanup.
+
+	if object.GetDeletionTimestamp() != nil {
+		return true
+	}
+
 	if !enabled {
-		return object.GetDeletionTimestamp() != nil
+		return false
 	}
 
 	parsedSelector, err := buildSelector(selector, labelSelector)
 	if err != nil {
 		log.V(1).Info("failed to parse selector", "error", err)
-		return object.GetDeletionTimestamp() != nil
+		return false
 	}
 
 	return parsedSelector.Matches(labels.Set(object.GetLabels()))

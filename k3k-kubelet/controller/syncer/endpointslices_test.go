@@ -125,6 +125,7 @@ func TestEndpointSliceFilterResources(t *testing.T) {
 	tests := []struct {
 		name             string
 		object           *discoveryv1.EndpointSlice
+		terminating      bool
 		servicesDisabled bool
 		filtered         bool
 	}{
@@ -151,6 +152,29 @@ func TestEndpointSliceFilterResources(t *testing.T) {
 			}),
 			filtered: false,
 		},
+		// the deletion is always processed to clean up the host copy, even if the slice was changed since it was synced
+		{
+			name:        "terminating without service name",
+			object:      withLabels(map[string]string{"special-label": "e2e"}),
+			terminating: true,
+			filtered:    true,
+		},
+		{
+			name: "terminating managed by endpointslice controller",
+			object: withLabels(map[string]string{
+				discoveryv1.LabelServiceName: "my-svc",
+				discoveryv1.LabelManagedBy:   kubernetesEndpointSliceControllerName,
+			}),
+			terminating: true,
+			filtered:    true,
+		},
+		{
+			name:             "terminating with services sync disabled",
+			object:           withLabels(map[string]string{discoveryv1.LabelServiceName: "my-svc"}),
+			terminating:      true,
+			servicesDisabled: true,
+			filtered:         true,
+		},
 		{
 			name:             "services sync disabled",
 			object:           withLabels(map[string]string{discoveryv1.LabelServiceName: "my-svc"}),
@@ -166,6 +190,12 @@ func TestEndpointSliceFilterResources(t *testing.T) {
 				c.Spec.Sync.Services = v1beta1.ServiceSyncConfig{Enabled: !tt.servicesDisabled}
 			})
 			syncer := newEndpointSliceReconciler(t, cluster, nil)
+
+			if tt.terminating {
+				now := metav1.Now()
+				tt.object.DeletionTimestamp = &now
+			}
+
 			assert.Equal(t, tt.filtered, syncer.filterResources(tt.object))
 		})
 	}

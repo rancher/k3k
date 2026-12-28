@@ -164,6 +164,12 @@ jobs:
           sync:
             endpointSlices:
               enabled: true
+            secrets:
+              skipFinalizer: true
+            configmaps:
+              skipFinalizer: true
+            services:
+              skipFinalizer: true
           mirrorHostNodes: true
           tlsSANs:
             - "127.0.0.1"

@@ -305,7 +305,7 @@ func Test_buildServerConfig_TLSSANs(t *testing.T) {
 	assert.Equal(t, expected, cluster.Status.TLSSANs, "the status should be rebuilt and not keep the stale SANs")
 }
 
-func Test_setupStartCommand_MultipleServerArgs(t *testing.T) {
+func Test_parseEntrypointTemplate_MultipleServerArgs(t *testing.T) {
 	cluster := &v1beta1.Cluster{
 		Name: testClusterName, Namespace: testClusterNamespace,
 		Spec: v1beta1.ClusterSpec{
@@ -315,14 +315,16 @@ func Test_setupStartCommand_MultipleServerArgs(t *testing.T) {
 	}
 	s := &Server{cluster: cluster}
 
-	script, err := s.setupStartCommand()
+	entrypoint, err := s.parseEntrypointTemplate()
 	require.NoError(t, err)
+
+	script := string(entrypoint)
 
 	expected := `EXTRA_ARGS="--tls-san=foo.example.com --kubelet-arg=cgroups-per-qos=false --kubelet-arg=enforce-node-allocatable="`
 	assert.Contains(t, script, expected)
 }
 
-func Test_setupStartCommand_LogsToLivenessProbeFile(t *testing.T) {
+func Test_parseEntrypointTemplate_LogsToLivenessProbeFile(t *testing.T) {
 	teeTarget := regexp.MustCompile(`\| tee (\S+)`)
 
 	for _, servers := range []int32{1, 3} {
@@ -333,8 +335,10 @@ func Test_setupStartCommand_LogsToLivenessProbeFile(t *testing.T) {
 			}
 			s := &Server{cluster: cluster}
 
-			script, err := s.setupStartCommand()
+			entrypoint, err := s.parseEntrypointTemplate()
 			require.NoError(t, err)
+
+			script := string(entrypoint)
 
 			matches := teeTarget.FindAllStringSubmatch(script, -1)
 			require.NotEmpty(t, matches)

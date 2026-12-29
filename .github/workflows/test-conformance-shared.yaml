@@ -166,7 +166,7 @@ jobs:
               enabled: true
             secrets:
               skipFinalizer: true
-            configmaps:
+            configMaps:
               skipFinalizer: true
             services:
               skipFinalizer: true

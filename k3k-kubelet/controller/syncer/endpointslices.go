@@ -75,12 +75,7 @@ func (r *EndpointSliceReconciler) Reconcile(ctx context.Context, req reconcile.R
 			return reconcile.Result{}, err
 		}
 
-		var hostEndpointSlice discoveryv1.EndpointSlice
-
-		hostEndpointSlice.Name = r.Translator.TranslateName(req.Namespace, req.Name)
-		hostEndpointSlice.Namespace = cluster.Namespace
-
-		return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(r.HostClient.Delete(ctx, &hostEndpointSlice))
+		return reconcile.Result{}, deleteOrphanedHostResource(ctx, r.HostClient, req.NamespacedName, &virtEndpointSlice, r.Translator)
 	}
 
 	syncedEndpointSlice := r.endpointSlice(&virtEndpointSlice)
@@ -107,7 +102,7 @@ func (r *EndpointSliceReconciler) Reconcile(ctx context.Context, req reconcile.R
 	}
 
 	// Add finalizer if it does not exist and if the SkipFinalizer option is false
-	if !controller.AppliedSync(&cluster).EndpointSlices.SkipFinalizer {
+	if !controller.AppliedSync(&cluster).SkipFinalizer {
 		if controllerutil.AddFinalizer(&virtEndpointSlice, endpointSliceFinalizerName) {
 			if err := r.VirtualClient.Update(ctx, &virtEndpointSlice); err != nil {
 				return reconcile.Result{}, err

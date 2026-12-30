@@ -90,15 +90,11 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 			return reconcile.Result{}, err
 		}
 
-		var hostPVC corev1.PersistentVolumeClaim
-
-		hostPVC.Name = r.Translator.TranslateName(req.Namespace, req.Name)
-		hostPVC.Namespace = cluster.Namespace
-
-		if err := r.HostClient.Delete(ctx, &hostPVC); err != nil && !apierrors.IsNotFound(err) {
+		if err := deleteOrphanedHostResource(ctx, r.HostClient, req.NamespacedName, &virtPVC, r.Translator); err != nil {
 			return reconcile.Result{}, err
 		}
 
+		// remove leftover fake PV that we create to bind the synced PVC
 		var virtPV corev1.PersistentVolume
 
 		if err := r.VirtualClient.Get(ctx, types.NamespacedName{Name: req.Name}, &virtPV); err != nil {
@@ -141,7 +137,7 @@ func (r *PVCReconciler) Reconcile(ctx context.Context, req reconcile.Request) (r
 	}
 
 	// Add finalizer if it does not exist and if the SkipFinalizer option is false
-	if !controller.AppliedSync(&cluster).PersistentVolumeClaims.SkipFinalizer {
+	if !controller.AppliedSync(&cluster).SkipFinalizer {
 		if controllerutil.AddFinalizer(&virtPVC, pvcFinalizerName) {
 			if err := r.VirtualClient.Update(ctx, &virtPVC); err != nil {
 				return reconcile.Result{}, err

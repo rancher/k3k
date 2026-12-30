@@ -86,13 +86,9 @@ func (c *ConfigMapSyncer) Reconcile(ctx context.Context, req reconcile.Request) 
 			return reconcile.Result{}, err
 		}
 
-		// attempt to delete the orphaned host secret if exists
-		var hostConfigMap corev1.Secret
+		log.Info("deleting orphaned resource")
 
-		hostConfigMap.Name = c.Translator.TranslateName(req.Namespace, req.Name)
-		hostConfigMap.Namespace = cluster.Namespace
-
-		return reconcile.Result{}, client.IgnoreNotFound(c.HostClient.Delete(ctx, &hostConfigMap))
+		return reconcile.Result{}, deleteOrphanedHostResource(ctx, c.HostClient, req.NamespacedName, &virtualConfigMap, c.Translator)
 	}
 
 	syncedConfigMap := c.translateConfigMap(&virtualConfigMap)
@@ -119,7 +115,7 @@ func (c *ConfigMapSyncer) Reconcile(ctx context.Context, req reconcile.Request) 
 	}
 
 	// Add finalizer if it does not exist and if the SkipFinalizer option is false
-	if !controller.AppliedSync(&cluster).Secrets.SkipFinalizer {
+	if !controller.AppliedSync(&cluster).SkipFinalizer {
 		if controllerutil.AddFinalizer(&virtualConfigMap, secretFinalizerName) {
 			if err := c.VirtualClient.Update(ctx, &virtualConfigMap); err != nil {
 				return reconcile.Result{}, err

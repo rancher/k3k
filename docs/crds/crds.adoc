@@ -375,11 +375,6 @@ Deprecated: use LabelSelector instead. + |  | Optional: \{} +
 It is combined with Selector, and resources must match both to be synced. +
 If empty then all resources of the given type will be synced. + |  | Optional: \{} +
 
-| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
-deletion of synced resource, if allowed then the controller will +
-skip adding finalizer on the virtual resource and rely on best effort +
-deletion of the synced resources. + |  | Optional: \{} +
-
 |===
 
 
@@ -479,11 +474,6 @@ Deprecated: use LabelSelector instead. + |  | Optional: \{} +
 | *`labelSelector`* __link:https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#labelselector-v1-meta[$$LabelSelector$$]__ | LabelSelector is a set-based label selector of the resources that will be synced. +
 It is combined with Selector, and resources must match both to be synced. +
 If empty then all resources of the given type will be synced. + |  | Optional: \{} +
-
-| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
-deletion of synced resource, if allowed then the controller will +
-skip adding finalizer on the virtual resource and rely on best effort +
-deletion of the synced resources. + |  | Optional: \{} +
 
 |===
 
@@ -769,11 +759,6 @@ If empty then all resources of the given type will be synced. + |  | Optional: \
 | *`disableTLSSecretTranslation`* __boolean__ | DisableTLSSecretTranslation is an on/off switch for translating TLS secrets +
 from virtual cluster to host cluster + | false | Optional: \{} +
 
-| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
-deletion of synced resource, if allowed then the controller will +
-skip adding finalizer on the virtual resource and rely on best effort +
-deletion of the synced resources. + |  | Optional: \{} +
-
 |===
 
 
@@ -905,11 +890,6 @@ Deprecated: use LabelSelector instead. + |  | Optional: \{} +
 It is combined with Selector, and resources must match both to be synced. +
 If empty then all resources of the given type will be synced. + |  | Optional: \{} +
 
-| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
-deletion of synced resource, if allowed then the controller will +
-skip adding finalizer on the virtual resource and rely on best effort +
-deletion of the synced resources. + |  | Optional: \{} +
-
 |===
 
 
@@ -956,11 +936,6 @@ Deprecated: use LabelSelector instead. + |  | Optional: \{} +
 | *`labelSelector`* __link:https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#labelselector-v1-meta[$$LabelSelector$$]__ | LabelSelector is a set-based label selector of the resources that will be synced. +
 It is combined with Selector, and resources must match both to be synced. +
 If empty then all resources of the given type will be synced. + |  | Optional: \{} +
-
-| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
-deletion of synced resource, if allowed then the controller will +
-skip adding finalizer on the virtual resource and rely on best effort +
-deletion of the synced resources. + |  | Optional: \{} +
 
 |===
 
@@ -1054,11 +1029,6 @@ Deprecated: use LabelSelector instead. + |  | Optional: \{} +
 It is combined with Selector, and resources must match both to be synced. +
 If empty then all resources of the given type will be synced. + |  | Optional: \{} +
 
-| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
-deletion of synced resource, if allowed then the controller will +
-skip adding finalizer on the virtual resource and rely on best effort +
-deletion of the synced resources. + |  | Optional: \{} +
-
 |===
 
 
@@ -1089,11 +1059,6 @@ Deprecated: use LabelSelector instead. + |  | Optional: \{} +
 It is combined with Selector, and resources must match both to be synced. +
 If empty then all resources of the given type will be synced. + |  | Optional: \{} +
 
-| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
-deletion of synced resource, if allowed then the controller will +
-skip adding finalizer on the virtual resource and rely on best effort +
-deletion of the synced resources. + |  | Optional: \{} +
-
 |===
 
 
@@ -1123,11 +1088,6 @@ Deprecated: use LabelSelector instead. + |  | Optional: \{} +
 | *`labelSelector`* __link:https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#labelselector-v1-meta[$$LabelSelector$$]__ | LabelSelector is a set-based label selector of the resources that will be synced. +
 It is combined with Selector, and resources must match both to be synced. +
 If empty then all resources of the given type will be synced. + |  | Optional: \{} +
-
-| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
-deletion of synced resource, if allowed then the controller will +
-skip adding finalizer on the virtual resource and rely on best effort +
-deletion of the synced resources. + |  | Optional: \{} +
 
 |===
 
@@ -1165,6 +1125,11 @@ _Appears In:_
 | *`priorityClasses`* __xref:{anchor_prefix}-github-com-rancher-k3k-pkg-apis-k3k-io-v1beta1-priorityclasssyncconfig[$$PriorityClassSyncConfig$$]__ | PriorityClasses resources sync configuration. + | { enabled:false } | Optional: \{} +
 
 | *`storageClasses`* __xref:{anchor_prefix}-github-com-rancher-k3k-pkg-apis-k3k-io-v1beta1-storageclasssyncconfig[$$StorageClassSyncConfig$$]__ | StorageClasses resources sync configuration. + | { enabled:false } | Optional: \{} +
+
+| *`skipFinalizer`* __boolean__ | SkipFinalizer is an on/off switch for allowing best effort +
+deletion of synced resource, if allowed then the controller will +
+skip adding finalizer on the virtual resource and rely on best effort +
+deletion of the synced resources. + |  | Optional: \{} +
 
 |===
 

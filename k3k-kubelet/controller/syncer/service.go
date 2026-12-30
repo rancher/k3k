@@ -78,12 +78,7 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, req reconcile.Request
 			return reconcile.Result{}, err
 		}
 
-		var hostService corev1.Service
-
-		hostService.Name = r.Translator.TranslateName(req.Namespace, req.Name)
-		hostService.Namespace = cluster.Namespace
-
-		return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(r.HostClient.Delete(ctx, &hostService))
+		return reconcile.Result{}, deleteOrphanedHostResource(ctx, r.HostClient, req.NamespacedName, &virtService, r.Translator)
 	}
 
 	syncedService := r.service(&virtService)
@@ -110,7 +105,7 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, req reconcile.Request
 	}
 
 	// Add finalizer if it does not exist and if the SkipFinalizer option is false
-	if !controller.AppliedSync(&cluster).Services.SkipFinalizer {
+	if !controller.AppliedSync(&cluster).SkipFinalizer {
 		if controllerutil.AddFinalizer(&virtService, serviceFinalizerName) {
 			if err := r.VirtualClient.Update(ctx, &virtService); err != nil {
 				return reconcile.Result{}, err

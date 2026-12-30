@@ -162,14 +162,9 @@ jobs:
           namespace: k3k-mycluster
         spec:
           sync:
+            skipFinalizer: true
             endpointSlices:
               enabled: true
-            secrets:
-              skipFinalizer: true
-            configMaps:
-              skipFinalizer: true
-            services:
-              skipFinalizer: true
           mirrorHostNodes: true
           tlsSANs:
             - "127.0.0.1"

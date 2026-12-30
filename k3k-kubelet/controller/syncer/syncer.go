@@ -4,6 +4,9 @@
 package syncer
 
 import (
+	"context"
+
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/rancher/k3k/k3k-kubelet/translate"
@@ -17,4 +20,11 @@ type Context struct {
 	VirtualClient    client.Client
 	HostClient       client.Client
 	Translator       translate.ToHostTranslator
+}
+
+func deleteOrphanedHostResource(ctx context.Context, hostClient client.Client, namespacedName types.NamespacedName, obj client.Object, translator translate.ToHostTranslator) error {
+	obj.SetName(translator.TranslateName(namespacedName.Namespace, namespacedName.Name))
+	obj.SetNamespace(translator.ClusterNamespace)
+
+	return client.IgnoreNotFound(hostClient.Delete(ctx, obj))
 }

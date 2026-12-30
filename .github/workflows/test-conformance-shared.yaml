@@ -162,6 +162,7 @@ jobs:
           namespace: k3k-mycluster
         spec:
           sync:
+            skipFinalizer: true
             endpointSlices:
               enabled: true
           mirrorHostNodes: true

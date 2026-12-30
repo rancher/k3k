@@ -107,7 +107,11 @@ func (r *PriorityClassSyncer) Reconcile(ctx context.Context, req reconcile.Reque
 	}
 
 	if err := r.VirtualClient.Get(ctx, req.NamespacedName, &priorityClass); err != nil {
-		return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(err)
+		if !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, err
+		}
+
+		return reconcile.Result{}, deleteOrphanedHostResource(ctx, r.HostClient, req.NamespacedName, &priorityClass, r.Translator)
 	}
 
 	hostPriorityClass := r.translatePriorityClass(priorityClass)
@@ -134,10 +138,12 @@ func (r *PriorityClassSyncer) Reconcile(ctx context.Context, req reconcile.Reque
 		return reconcile.Result{}, nil
 	}
 
-	// Add finalizer if it does not exist
-	if controllerutil.AddFinalizer(&priorityClass, priorityClassFinalizerName) {
-		if err := r.VirtualClient.Update(ctx, &priorityClass); err != nil {
-			return reconcile.Result{}, err
+	// Add finalizer if it does not exist and if the SkipFinalizer option is false
+	if !controller.AppliedSync(&cluster).SkipFinalizer {
+		if controllerutil.AddFinalizer(&priorityClass, priorityClassFinalizerName) {
+			if err := r.VirtualClient.Update(ctx, &priorityClass); err != nil {
+				return reconcile.Result{}, err
+			}
 		}
 	}
 

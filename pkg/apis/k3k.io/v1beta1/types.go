@@ -326,6 +326,13 @@ type SyncConfig struct {
 	// +kubebuilder:default={"enabled": false}
 	// +optional
 	StorageClasses StorageClassSyncConfig `json:"storageClasses"`
+	// SkipFinalizer is an on/off switch for allowing best effort
+	// deletion of synced resource, if allowed then the controller will
+	// skip adding finalizer on the virtual resource and rely on best effort
+	// deletion of the synced resources.
+	//
+	// +optional
+	SkipFinalizer bool `json:"skipFinalizer,omitempty"`
 }
 
 // SecretSyncConfig specifies the sync options for Secrets.

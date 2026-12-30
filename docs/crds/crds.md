@@ -715,6 +715,7 @@ _Appears in:_
 | `persistentVolumeClaims` _[PersistentVolumeClaimSyncConfig](#persistentvolumeclaimsyncconfig)_ | PersistentVolumeClaims resources sync configuration. | \{ enabled:true \} | Optional: \{\} <br /> |
 | `priorityClasses` _[PriorityClassSyncConfig](#priorityclasssyncconfig)_ | PriorityClasses resources sync configuration. | \{ enabled:false \} | Optional: \{\} <br /> |
 | `storageClasses` _[StorageClassSyncConfig](#storageclasssyncconfig)_ | StorageClasses resources sync configuration. | \{ enabled:false \} | Optional: \{\} <br /> |
+| `skipFinalizer` _boolean_ | SkipFinalizer is an on/off switch for allowing best effort<br />deletion of synced resource, if allowed then the controller will<br />skip adding finalizer on the virtual resource and rely on best effort<br />deletion of the synced resources. |  | Optional: \{\} <br /> |
 
 
 #### VirtualClusterPolicy

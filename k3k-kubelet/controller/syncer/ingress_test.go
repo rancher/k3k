@@ -58,6 +58,49 @@ func TestIngressReconcilerDeletion(t *testing.T) {
 	}
 }
 
+func TestIngressReconcilerDeletionWithSkipFinalizer(t *testing.T) {
+	tests := []struct {
+		name       string
+		hostExists bool
+	}{
+		// Without finalizer the virtual resource may have been deleted
+		// and reconciler haven't deleted the orphaned resource yet
+		{name: "orphaned host ingress exists", hostExists: true},
+		{name: "host ingress already deleted", hostExists: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			virtIngress := &networkingv1.Ingress{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "web",
+					Namespace: virtualNamespace,
+				},
+			}
+			key := types.NamespacedName{Name: virtIngress.Name, Namespace: virtIngress.Namespace}
+
+			// sending null for the virtual ingress to indicate a deleted
+			// virtual object without finalizer
+			reconciler := newIngressReconciler(t, newTestCluster(func(c *v1beta1.Cluster) {
+				c.Spec.Sync.SkipFinalizer = true
+			}), nil)
+			hostIngress := reconciler.ingress(virtIngress, false)
+			hostKey := types.NamespacedName{Name: hostIngress.Name, Namespace: hostIngress.Namespace}
+
+			if tt.hostExists {
+				require.NoError(t, reconciler.HostClient.Create(t.Context(), hostIngress))
+			}
+
+			result, err := reconciler.Reconcile(t.Context(), reconcile.Request{NamespacedName: key})
+			require.NoError(t, err)
+			assert.Equal(t, reconcile.Result{}, result)
+
+			err = reconciler.HostClient.Get(t.Context(), hostKey, &networkingv1.Ingress{})
+			assert.True(t, apierrors.IsNotFound(err), "expected host ingress to be deleted, got: %v", err)
+		})
+	}
+}
+
 func newIngressReconciler(t *testing.T, cluster *v1beta1.Cluster, virtualObjects []client.Object, hostObjects ...client.Object) *IngressReconciler {
 	t.Helper()
 

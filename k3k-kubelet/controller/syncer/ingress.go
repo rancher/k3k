@@ -124,7 +124,11 @@ func (r *IngressReconciler) Reconcile(ctx context.Context, req reconcile.Request
 	syncConfig := controller.AppliedSync(&cluster).Ingresses
 
 	if err := r.VirtualClient.Get(ctx, req.NamespacedName, &virtIngress); err != nil {
-		return reconcile.Result{}, ctrlruntimeclient.IgnoreNotFound(err)
+		if !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, err
+		}
+
+		return reconcile.Result{}, deleteOrphanedHostResource(ctx, r.HostClient, req.NamespacedName, &virtIngress, r.Translator)
 	}
 
 	syncedIngress := r.ingress(&virtIngress, syncConfig.DisableTLSSecretTranslation)
@@ -150,11 +154,12 @@ func (r *IngressReconciler) Reconcile(ctx context.Context, req reconcile.Request
 		return reconcile.Result{}, nil
 	}
 
-	// Add finalizer if it does not exist
-
-	if controllerutil.AddFinalizer(&virtIngress, ingressFinalizerName) {
-		if err := r.VirtualClient.Update(ctx, &virtIngress); err != nil {
-			return reconcile.Result{}, err
+	// Add finalizer if it does not exist and if the SkipFinalizer option is false
+	if !controller.AppliedSync(&cluster).SkipFinalizer {
+		if controllerutil.AddFinalizer(&virtIngress, ingressFinalizerName) {
+			if err := r.VirtualClient.Update(ctx, &virtIngress); err != nil {
+				return reconcile.Result{}, err
+			}
 		}
 	}
 

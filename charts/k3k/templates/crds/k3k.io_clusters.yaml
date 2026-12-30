@@ -3652,6 +3652,13 @@ spec:
                     required:
                     - enabled
                     type: object
+                  skipFinalizer:
+                    description: |-
+                      SkipFinalizer is an on/off switch for allowing best effort
+                      deletion of synced resource, if allowed then the controller will
+                      skip adding finalizer on the virtual resource and rely on best effort
+                      deletion of the synced resources.
+                    type: boolean
                   storageClasses:
                     default:
                       enabled: false
@@ -6738,6 +6745,13 @@ spec:
                         required:
                         - enabled
                         type: object
+                      skipFinalizer:
+                        description: |-
+                          SkipFinalizer is an on/off switch for allowing best effort
+                          deletion of synced resource, if allowed then the controller will
+                          skip adding finalizer on the virtual resource and rely on best effort
+                          deletion of the synced resources.
+                        type: boolean
                       storageClasses:
                         default:
                           enabled: false

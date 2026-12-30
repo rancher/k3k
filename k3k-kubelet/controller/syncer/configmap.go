@@ -82,7 +82,13 @@ func (c *ConfigMapSyncer) Reconcile(ctx context.Context, req reconcile.Request) 
 	var virtualConfigMap corev1.ConfigMap
 
 	if err := c.VirtualClient.Get(ctx, req.NamespacedName, &virtualConfigMap); err != nil {
-		return reconcile.Result{}, client.IgnoreNotFound(err)
+		if !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, err
+		}
+
+		log.Info("deleting orphaned resource")
+
+		return reconcile.Result{}, deleteOrphanedHostResource(ctx, c.HostClient, req.NamespacedName, &virtualConfigMap, c.Translator)
 	}
 
 	syncedConfigMap := c.translateConfigMap(&virtualConfigMap)
@@ -108,10 +114,12 @@ func (c *ConfigMapSyncer) Reconcile(ctx context.Context, req reconcile.Request) 
 		return reconcile.Result{}, nil
 	}
 
-	// Add finalizer if it does not exist
-	if controllerutil.AddFinalizer(&virtualConfigMap, configMapFinalizerName) {
-		if err := c.VirtualClient.Update(ctx, &virtualConfigMap); err != nil {
-			return reconcile.Result{}, err
+	// Add finalizer if it does not exist and if the SkipFinalizer option is false
+	if !controller.AppliedSync(&cluster).SkipFinalizer {
+		if controllerutil.AddFinalizer(&virtualConfigMap, secretFinalizerName) {
+			if err := c.VirtualClient.Update(ctx, &virtualConfigMap); err != nil {
+				return reconcile.Result{}, err
+			}
 		}
 	}
 

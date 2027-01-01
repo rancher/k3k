@@ -29,6 +29,24 @@ rules:
   - "list"
   - "watch"
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k3k-kubelet-node-mirrored
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - "nodes"
+  - "nodes/proxy"
+  - "nodes/status"
+  - "namespaces"
+  verbs:
+  - "get"
+  - "list"
+  - "watch"
+  - "patch"
+---
 kind: ClusterRoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
@@ -36,6 +54,15 @@ metadata:
 roleRef:
   kind: ClusterRole
   name: k3k-kubelet-node
+  apiGroup: rbac.authorization.k8s.io
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: k3k-kubelet-node-mirrored
+roleRef:
+  kind: ClusterRole
+  name: k3k-kubelet-node-mirrored
   apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: rbac.authorization.k8s.io/v1

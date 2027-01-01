@@ -845,6 +845,12 @@ type AppliedPolicy struct {
 	//
 	// +optional
 	AllowedHostSchedulers []string `json:"allowedHostSchedulers,omitempty"`
+
+	// AllowMirroredHostNodes specifies whether mirrored host nodes should be allowed
+	// in shared clusters or not.
+	//
+	// +optional
+	AllowMirroredHostNodes bool `json:"allowMirroredHostNodes,omitempty"`
 }
 
 // ClusterPhase is a high-level summary of the cluster's current lifecycle state.
@@ -987,6 +993,12 @@ type VirtualClusterPolicySpec struct {
 	//
 	// +optional
 	AllowedHostSchedulers []string `json:"allowedHostSchedulers,omitempty"`
+
+	// AllowMirroredHostNodes specifies whether mirrored host nodes should be allowed
+	// in shared clusters or not.
+	//
+	// +optional
+	AllowMirroredHostNodes bool `json:"allowMirroredHostNodes,omitempty"`
 }
 
 // PodSecurityAdmissionLevel is the policy level applied to the pods in the namespace.

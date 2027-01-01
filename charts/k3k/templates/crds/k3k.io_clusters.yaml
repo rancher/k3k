@@ -4858,6 +4858,11 @@ spec:
                             x-kubernetes-list-type: atomic
                         type: object
                     type: object
+                  allowMirroredHostNodes:
+                    description: |-
+                      AllowMirroredHostNodes specifies whether mirrored host nodes should be allowed
+                      in shared clusters or not.
+                    type: boolean
                   allowedHostSchedulers:
                     description: |-
                       AllowedHostSchedulers is the list of host cluster schedulers that workloads can request

@@ -474,6 +474,14 @@ func (s *SharedAgent) role(ctx context.Context) error {
 		},
 	}
 
+	if s.cluster.Spec.MirrorHostNodes {
+		role.Rules = append(role.Rules, rbacv1.PolicyRule{
+			APIGroups: []string{""},
+			Resources: []string{"nodes"},
+			Verbs:     []string{"patch"},
+		})
+	}
+
 	return s.ensureObject(ctx, role)
 }
 

@@ -1023,6 +1023,10 @@ func (c *Reconciler) server(ctx context.Context, cluster *v1beta1.Cluster, serve
 func (c *Reconciler) bindClusterRoles(ctx context.Context, cluster *v1beta1.Cluster) error {
 	clusterRoles := []string{"k3k-kubelet-node", "k3k-priorityclass"}
 
+	if cluster.Spec.MirrorHostNodes {
+		clusterRoles = []string{"k3k-kubelet-node-mirrored", "k3k-priorityclass"}
+	}
+
 	var err error
 
 	for _, clusterRole := range clusterRoles {

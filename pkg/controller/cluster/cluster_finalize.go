@@ -87,6 +87,9 @@ func (c *Reconciler) unbindClusterRoles(ctx context.Context, cluster *v1beta1.Cl
 	log.V(1).Info("Unbinding ClusterRoles")
 
 	clusterRoles := []string{"k3k-kubelet-node", "k3k-priorityclass"}
+	if cluster.Spec.MirrorHostNodes {
+		clusterRoles = []string{"k3k-kubelet-node-mirrored", "k3k-priorityclass"}
+	}
 
 	var err error
 

@@ -164,6 +164,8 @@ jobs:
           sync:
             endpointSlices:
               enabled: true
+            priorityClasses:
+              enabled: true
           mirrorHostNodes: true
           tlsSANs:
             - "127.0.0.1"
